@@ -19,7 +19,7 @@ const Login = () => {
         try {
             await login(credentials.email, credentials.password);
             toast.success('Login successful!');
-            navigate('/dashboard', { replace: true });
+            // Don't navigate here - let the App.js redirect handle it
         } catch (error) {
             const message = error?.response?.data?.message || 'Login failed. Please check your credentials.';
             toast.error(message);

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Toaster } from 'react-hot-toast';
 import { Navigate, Route, BrowserRouter as Router, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
@@ -11,8 +12,8 @@ import Drivers from './pages/Drivers';
 import Fleet from './pages/Fleet';
 import Login from './pages/Login';
 import MapSettings from './pages/MapSettings';
-import Rides from './pages/Rides';
 import Reports from './pages/Reports';
+import Rides from './pages/Rides';
 import Settings from './pages/Settings';
 import SimplifiedZones from './pages/SimplifiedZones';
 import Tariffs from './pages/Tariffs';
@@ -36,7 +37,7 @@ function AppContent() {
         <Routes>
             {/* Public Routes */}
             <Route
-                path="/login"
+                path="login"
                 element={
                     !isAuthenticated ? (
                         <Login />
@@ -48,25 +49,25 @@ function AppContent() {
 
             {/* Protected Routes */}
             <Route
-                path="/*"
+                path="*"
                 element={
                     isAuthenticated ? (
                         <Layout onLogout={logout}>
                             <Routes>
                                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                                <Route path="/dashboard" element={<Dashboard />} />
-                                <Route path="/company" element={<CompanyProfile />} />
-                                <Route path="/compliance" element={<Compliance />} />
-                                <Route path="/fleet" element={<Fleet />} />
-                                <Route path="/drivers" element={<Drivers />} />
-                                <Route path="/rides" element={<Rides />} />
-                                <Route path="/zones" element={<SimplifiedZones />} />
-                                <Route path="/zones-old" element={<Zones />} />
-                                <Route path="/tariffs" element={<Tariffs />} />
-                                <Route path="/map-settings" element={<MapSettings />} />
-                                <Route path="/billing" element={<Billing />} />
-                                <Route path="/reports" element={<Reports />} />
-                                <Route path="/settings" element={<Settings />} />
+                                <Route path="dashboard" element={<Dashboard />} />
+                                <Route path="company" element={<CompanyProfile />} />
+                                <Route path="compliance" element={<Compliance />} />
+                                <Route path="fleet" element={<Fleet />} />
+                                <Route path="drivers" element={<Drivers />} />
+                                <Route path="rides" element={<Rides />} />
+                                <Route path="zones" element={<SimplifiedZones />} />
+                                <Route path="zones-old" element={<Zones />} />
+                                <Route path="tariffs" element={<Tariffs />} />
+                                <Route path="map-settings" element={<MapSettings />} />
+                                <Route path="billing" element={<Billing />} />
+                                <Route path="reports" element={<Reports />} />
+                                <Route path="settings" element={<Settings />} />
                             </Routes>
                         </Layout>
                     ) : (
@@ -79,10 +80,19 @@ function AppContent() {
 }
 
 function App() {
+    // Redirect to /owner/login if accessing root or /login directly
+    useEffect(() => {
+        const path = window.location.pathname;
+        if (path === '/login' || path === '/') {
+            window.location.replace('/owner/login');
+        }
+    }, []);
+
     return (
         <AuthProvider>
             <WebSocketProvider>
                 <Router
+                    basename="/owner"
                     future={{
                         v7_startTransition: true,
                         v7_relativeSplatPath: true

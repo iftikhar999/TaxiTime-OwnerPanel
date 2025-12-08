@@ -30,14 +30,14 @@ api.interceptors.response.use(
         // Only redirect on 401 if we're not on the login page already
         // and if it's not the initial profile check
         if (error.response?.status === 401) {
-            const isLoginPage = window.location.pathname === '/login';
+            const isLoginPage = window.location.pathname.includes('/login');
             const isProfileCheck = error.config?.url?.includes('/auth/profile');
 
             // Don't auto-redirect if checking profile on app load
             // Let AuthContext handle it gracefully
             if (!isLoginPage && !isProfileCheck) {
                 localStorage.removeItem('ownerToken');
-                window.location.href = '/login';
+                window.location.href = '/owner/login';
             }
         }
         return Promise.reject(error);
