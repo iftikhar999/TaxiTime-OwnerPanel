@@ -4,8 +4,10 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { tariffsAPI, zonesAPI } from '../../services/api';
 import { Button, LoadingSpinner } from '../ui';
+import { formatAmount, useCurrency } from '../../utils/currency';
 
 const ZoneTariffManager = ({ zone, isOpen, onClose, onTariffsUpdated }) => {
+    useCurrency();
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
     const [availableTariffs, setAvailableTariffs] = useState([]);
@@ -231,25 +233,25 @@ const ZoneTariffManager = ({ zone, isOpen, onClose, onTariffsUpdated }) => {
                                                                 <div className="bg-gray-50 rounded px-3 py-2">
                                                                     <div className="text-xs text-gray-500">Base Fare</div>
                                                                     <div className="text-sm font-semibold text-gray-900">
-                                                                        ${zoneTariff.tariff.baseFare}
+                                                                        {formatAmount(zoneTariff.tariff.baseFare)}
                                                                     </div>
                                                                 </div>
                                                                 <div className="bg-gray-50 rounded px-3 py-2">
                                                                     <div className="text-xs text-gray-500">Per KM</div>
                                                                     <div className="text-sm font-semibold text-gray-900">
-                                                                        ${zoneTariff.tariff.perKmRate}
+                                                                        {formatAmount(zoneTariff.tariff.perKmRate)}
                                                                     </div>
                                                                 </div>
                                                                 <div className="bg-gray-50 rounded px-3 py-2">
                                                                     <div className="text-xs text-gray-500">Per Min</div>
                                                                     <div className="text-sm font-semibold text-gray-900">
-                                                                        ${zoneTariff.tariff.perMinuteRate}
+                                                                        {formatAmount(zoneTariff.tariff.perMinuteRate)}
                                                                     </div>
                                                                 </div>
                                                                 <div className="bg-gray-50 rounded px-3 py-2">
                                                                     <div className="text-xs text-gray-500">Minimum</div>
                                                                     <div className="text-sm font-semibold text-gray-900">
-                                                                        ${zoneTariff.tariff.minimumFare}
+                                                                        {formatAmount(zoneTariff.tariff.minimumFare)}
                                                                     </div>
                                                                 </div>
                                                             </div>
@@ -362,10 +364,10 @@ const ZoneTariffManager = ({ zone, isOpen, onClose, onTariffsUpdated }) => {
                                                     <p className="text-sm text-gray-600 mt-1">{tariff.description}</p>
                                                 )}
                                                 <div className="mt-2 flex space-x-4 text-xs text-gray-600">
-                                                    <span>Base: ${tariff.baseFare}</span>
-                                                    <span>Per KM: ${tariff.perKmRate}</span>
-                                                    <span>Per Min: ${tariff.perMinuteRate}</span>
-                                                    <span>Min: ${tariff.minimumFare}</span>
+                                                    <span>Base: {formatAmount(tariff.baseFare)}</span>
+                                                    <span>Per KM: {formatAmount(tariff.perKmRate)}</span>
+                                                    <span>Per Min: {formatAmount(tariff.perMinuteRate)}</span>
+                                                    <span>Min: {formatAmount(tariff.minimumFare)}</span>
                                                 </div>
                                             </div>
                                         </label>

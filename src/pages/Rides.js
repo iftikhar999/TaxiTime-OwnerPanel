@@ -10,6 +10,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button, FormInput, LoadingSpinner, Card } from '../components/ui';
 import { ridesAPI } from '../services/api';
+import { exportRowsToCsv } from '../utils/csv';
+import { formatAmount, useCurrency } from '../utils/currency';
 
 const statusStyles = {
     COMPLETED: 'bg-emerald-100 text-emerald-700 border border-emerald-200',
@@ -26,7 +28,10 @@ const statusStyles = {
 
 const paymentStyles = {
     PAID: 'bg-emerald-100 text-emerald-700',
-    PENDING: 'bg-amber-100 text-amber-700'
+    COMPLETED: 'bg-emerald-100 text-emerald-700',
+    PENDING: 'bg-amber-100 text-amber-700',
+    REFUNDED: 'bg-blue-100 text-blue-700',
+    FAILED: 'bg-rose-100 text-rose-700'
 };
 
 const statusFilters = [
@@ -37,13 +42,39 @@ const statusFilters = [
     { key: 'cancelled', label: 'Cancelled', statuses: ['CANCELLED', 'FAILED'] }
 ];
 
+// Service-type filter pills. Mirror the same set the dispatch JobBoard
+// exposes so an owner sees the same buckets across surfaces. Backend
+// honours the `serviceType` query param.
+// Three first-class platform services. Labels match super-admin's
+// kill-switch screen + the dispatch JobBoard so the owner sees one
+// vocabulary across every surface. DB column stays `serviceType =
+// 'DELIVERY'` for food orders — only the user-facing label changes.
+const serviceTypeFilters = [
+    { key: 'all',      label: 'All services' },
+    { key: 'TAXI',     label: 'Taxi' },
+    { key: 'DELIVERY', label: 'Food' },
+    { key: 'COURIER',  label: 'Courier' }
+];
+
+const serviceBadgeStyles = {
+    TAXI:     'bg-blue-100 text-blue-700 border border-blue-200',
+    DELIVERY: 'bg-amber-100 text-amber-700 border border-amber-200',
+    COURIER:  'bg-cyan-100 text-cyan-700 border border-cyan-200'
+};
+
+const ServiceTypeBadge = ({ serviceType }) => {
+    if (!serviceType) return null;
+    const className = serviceBadgeStyles[serviceType] || 'bg-slate-100 text-slate-700 border border-slate-200';
+    return (
+        <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide ${className}`}>
+            {serviceType}
+        </span>
+    );
+};
+
 const formatCurrency = (value) => {
     if (value === null || value === undefined) return '—';
-    try {
-        return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', minimumFractionDigits: 2 }).format(value);
-    } catch {
-        return `$${Number(value).toFixed(2)}`;
-    }
+    return formatAmount(value);
 };
 
 const formatDateTime = (value) => {
@@ -106,6 +137,9 @@ const TripLocations = ({ pickup, destination }) => (
 );
 
 const Rides = () => {
+    // Subscribe to the global currency so a code change reformats fares
+    // without a page reload.
+    useCurrency();
     const [rides, setRides] = useState([]);
     const [loading, setLoading] = useState(true);
     const [filters, setFilters] = useState({
@@ -113,7 +147,8 @@ const Rides = () => {
         statuses: [],
         search: '',
         fromDate: '',
-        toDate: ''
+        toDate: '',
+        serviceType: 'all'
     });
     const [searchInput, setSearchInput] = useState('');
     const [pagination, setPagination] = useState({
@@ -159,6 +194,10 @@ const Rides = () => {
                 params.toDate = filters.toDate;
             }
 
+            if (filters.serviceType && filters.serviceType !== 'all') {
+                params.serviceType = filters.serviceType;
+            }
+
             const response = await ridesAPI.getRides(params);
 
             setRides(response.rides || []);
@@ -177,7 +216,7 @@ const Rides = () => {
         } finally {
             setLoading(false);
         }
-    }, [filters.statuses, filters.search, filters.fromDate, filters.toDate, pagination.pageSize, selectedRideId]);
+    }, [filters.statuses, filters.search, filters.fromDate, filters.toDate, filters.serviceType, pagination.pageSize, selectedRideId]);
 
     useEffect(() => {
         fetchRides(1);
@@ -249,6 +288,37 @@ const Rides = () => {
                     <Button
                         variant="outline"
                         className="border-slate-300 text-slate-600 hover:text-slate-900"
+                        onClick={() => {
+                            if (!rides.length) { toast.error('No rides to export'); return; }
+                            exportRowsToCsv(
+                                `rides-page-${pagination.page}-${new Date().toISOString().slice(0, 10)}.csv`,
+                                rides,
+                                [
+                                    { key: 'rideId', label: 'Ride ID' },
+                                    { key: 'status', label: 'Status' },
+                                    { key: 'rideType', label: 'Type' },
+                                    { label: 'Passenger', get: (r) => r.passenger?.name || '' },
+                                    { label: 'Passenger Phone', get: (r) => r.passenger?.phone || '' },
+                                    { label: 'Driver', get: (r) => r.driver?.name || '' },
+                                    { label: 'Vehicle', get: (r) => r.vehicle?.displayName || '' },
+                                    { label: 'Pickup', get: (r) => r.pickup?.address || r.pickup?.label || '' },
+                                    { label: 'Destination', get: (r) => r.destination?.address || r.destination?.label || '' },
+                                    { label: 'Estimated Fare', get: (r) => r.estimatedFare ?? '' },
+                                    { label: 'Actual Fare', get: (r) => r.actualFare ?? '' },
+                                    { label: 'Discount', get: (r) => r.discountAmount ?? '' },
+                                    { key: 'paymentMethod', label: 'Payment Method' },
+                                    { key: 'paymentStatus', label: 'Payment Status' },
+                                    { label: 'Requested At', get: (r) => r.requestedAt ? new Date(r.requestedAt).toISOString() : '' },
+                                    { label: 'Completed At', get: (r) => r.completedAt ? new Date(r.completedAt).toISOString() : '' },
+                                ]
+                            );
+                        }}
+                    >
+                        Export CSV
+                    </Button>
+                    <Button
+                        variant="outline"
+                        className="border-slate-300 text-slate-600 hover:text-slate-900"
                         onClick={() => fetchRides(pagination.page)}
                         disabled={loading}
                     >
@@ -257,6 +327,16 @@ const Rides = () => {
                     </Button>
                 </div>
             </div>
+
+            {/* Print-only styles — when printing, show only the ride detail card */}
+            <style>{`
+                @media print {
+                    body * { visibility: hidden !important; }
+                    .ride-print-target, .ride-print-target * { visibility: visible !important; }
+                    .ride-print-target { position: absolute; left: 0; top: 0; width: 100%; }
+                    .no-print { display: none !important; }
+                }
+            `}</style>
 
             {/* Summary cards */}
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -322,6 +402,28 @@ const Rides = () => {
 
             {/* Filters */}
             <Card>
+                {/* Service-type pills — TAXI vs DELIVERY vs COURIER. Sits
+                    above the status filters so the owner narrows by what
+                    kind of work first, then by status. */}
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                    {serviceTypeFilters.map(filter => (
+                        <button
+                            key={filter.key}
+                            onClick={() => {
+                                setFilters(prev => ({ ...prev, serviceType: filter.key }));
+                                setPagination(prev => ({ ...prev, page: 1 }));
+                            }}
+                            className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-all ${
+                                filters.serviceType === filter.key
+                                    ? 'bg-slate-900 text-white shadow'
+                                    : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                            }`}
+                        >
+                            {filter.label}
+                        </button>
+                    ))}
+                </div>
+
                 <div className="flex flex-wrap items-center gap-3">
                     {statusFilters.map(filter => (
                         <button
@@ -433,10 +535,26 @@ const Rides = () => {
                                                         <div>
                                                             <p className="text-sm font-semibold text-slate-900">{ride.rideId}</p>
                                                             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                                                <ServiceTypeBadge serviceType={ride.serviceType} />
                                                                 <span>{ride.rideType}</span>
                                                                 {ride.tariff?.name && (
                                                                     <span className="rounded-full bg-slate-100 px-3 py-1">{ride.tariff.name}</span>
                                                                 )}
+                                                                {(() => {
+                                                                    const meta = ride.courierDetails || ride.deliveryDetails || null;
+                                                                    if (!meta) return null;
+                                                                    const w = meta.totalWeightKg ?? meta.weightKg ?? null;
+                                                                    return (
+                                                                        <>
+                                                                            {w != null && Number(w) > 0 && (
+                                                                                <span className="rounded-full bg-slate-100 px-3 py-1 font-semibold">{Number(w).toFixed(1)} kg</span>
+                                                                            )}
+                                                                            {meta.fragile && (
+                                                                                <span className="rounded-full bg-rose-100 px-3 py-1 font-bold uppercase tracking-wide text-rose-700">Fragile</span>
+                                                                            )}
+                                                                        </>
+                                                                    );
+                                                                })()}
                                                             </div>
                                                         </div>
                                                         <RideStatusBadge status={ride.status} />
@@ -509,7 +627,7 @@ const Rides = () => {
                 </Card>
 
                 <div className="space-y-4">
-                    <Card className="h-full">
+                    <Card className="h-full ride-print-target">
                         <div className="flex items-center justify-between">
                             <div>
                                 <h2 className="text-lg font-semibold text-slate-900">Ride Details</h2>
@@ -518,16 +636,25 @@ const Rides = () => {
                                 </p>
                             </div>
                             {selectedRide && (
-                                <Button
-                                    variant="secondary"
-                                    size="small"
-                                    onClick={() => {
-                                        setSelectedRideId(null);
-                                        setSelectedRide(null);
-                                    }}
-                                >
-                                    Clear
-                                </Button>
+                                <div className="flex items-center gap-2 no-print">
+                                    <Button
+                                        variant="outline"
+                                        size="small"
+                                        onClick={() => window.print()}
+                                    >
+                                        Print
+                                    </Button>
+                                    <Button
+                                        variant="secondary"
+                                        size="small"
+                                        onClick={() => {
+                                            setSelectedRideId(null);
+                                            setSelectedRide(null);
+                                        }}
+                                    >
+                                        Clear
+                                    </Button>
+                                </div>
                             )}
                         </div>
 

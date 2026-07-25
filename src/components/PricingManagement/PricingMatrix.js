@@ -1,10 +1,12 @@
 import { PencilIcon, PlusIcon } from '@heroicons/react/24/outline';
 import { useState } from 'react';
 import { Card } from '../ui';
+import { formatAmount, useCurrency } from '../../utils/currency';
 
 const VEHICLE_TYPES = ['SEDAN', 'SUV', 'VAN', 'LUXURY', 'ELECTRIC'];
 
 const PricingMatrix = ({ zones = [], tariffs = [], onEditTariff, onCreateTariff }) => {
+    useCurrency();
     const [hoveredCell, setHoveredCell] = useState(null);
 
     // Build a matrix of tariffs
@@ -45,7 +47,7 @@ const PricingMatrix = ({ zones = [], tariffs = [], onEditTariff, onCreateTariff 
 
     const formatPrice = (tariff) => {
         if (!tariff) return '—';
-        return `$${tariff.baseFare?.toFixed(2)} + $${tariff.perKmRate?.toFixed(2)}/km`;
+        return `${formatAmount(tariff.baseFare)} + ${formatAmount(tariff.perKmRate)}/km`;
     };
 
     const getVehicleIcon = (vehicleType) => {

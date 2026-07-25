@@ -10,9 +10,13 @@ import {
 } from '@heroicons/react/24/outline';
 import { Card, Button, LoadingSpinner, StatusBadge, FormSelect, Modal } from '../components/ui';
 import { billingAPI } from '../services/api';
+import { formatAmount, useCurrency } from '../utils/currency';
 import toast from 'react-hot-toast';
 
 const Billing = () => {
+    // Subscribe so a currency change (in Settings) reformats this page's
+    // numbers without needing a full reload.
+    useCurrency();
     const [invoices, setInvoices] = useState([]);
     const [payouts, setPayouts] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -33,25 +37,38 @@ const Billing = () => {
     const loadBillingData = async () => {
         try {
             setLoading(true);
-            const [invoicesData, payoutsData] = await Promise.all([
+            const [invoicesData, payoutsData, statsData] = await Promise.all([
                 billingAPI.getInvoices(selectedPeriod).catch(() => ({ data: [] })),
-                billingAPI.getPayouts(selectedPeriod).catch(() => ({ data: [] }))
+                billingAPI.getPayouts(selectedPeriod).catch(() => ({ data: [] })),
+                billingAPI.getStats(selectedPeriod).catch(() => null)
             ]);
 
             setInvoices(invoicesData?.data || []);
             setPayouts(payoutsData?.data || []);
 
-            // Calculate stats
-            const totalEarnings = payoutsData?.data?.reduce((sum, payout) => sum + (payout.amount || 0), 0) || 0;
-            const pendingPayouts = payoutsData?.data?.filter(p => p.status === 'PENDING')?.length || 0;
-            const completedPayouts = payoutsData?.data?.filter(p => p.status === 'COMPLETED')?.length || 0;
+            if (statsData) {
+                setStats({
+                    totalEarnings: statsData.totalEarnings || 0,
+                    pendingPayouts: statsData.pendingPayouts || 0,
+                    completedPayouts: statsData.completedPayouts || 0,
+                    totalInvoices: statsData.totalInvoices || 0,
+                    totalCommission: statsData.totalCommission || 0,
+                    rideCount: statsData.rideCount || 0,
+                    commissionRate: statsData.commissionRate || 0,
+                });
+            } else {
+                // Fallback calculation from payouts data
+                const totalEarnings = payoutsData?.data?.reduce((sum, payout) => sum + (payout.totalRideValue || payout.amount || 0), 0) || 0;
+                const pendingPayouts = payoutsData?.data?.filter(p => p.status === 'PENDING' || p.status === 'LIVE')?.length || 0;
+                const completedPayouts = payoutsData?.data?.filter(p => p.status === 'PAID' || p.status === 'COMPLETED')?.length || 0;
 
-            setStats({
-                totalEarnings,
-                pendingPayouts,
-                completedPayouts,
-                totalInvoices: invoicesData?.data?.length || 0
-            });
+                setStats({
+                    totalEarnings,
+                    pendingPayouts,
+                    completedPayouts,
+                    totalInvoices: invoicesData?.data?.length || 0
+                });
+            }
         } catch (error) {
             toast.error('Failed to load billing data');
             console.error('Billing data error:', error);
@@ -69,12 +86,11 @@ const Billing = () => {
         }
     };
 
-    const formatCurrency = (amount) => {
-        return new Intl.NumberFormat('en-US', {
-            style: 'currency',
-            currency: 'USD'
-        }).format(amount || 0);
-    };
+    // Use the app-wide currency util so this page renders the company's
+    // billing currency code (QAR / NZD / USD) instead of the hardcoded
+    // NZD that was here originally. Subscribed via useCurrency() at the
+    // top of the component so updates re-render the table.
+    const formatCurrency = (amount) => formatAmount(amount);
 
     const formatDate = (date) => {
         return new Date(date).toLocaleDateString('en-US', {
@@ -179,7 +195,7 @@ const Billing = () => {
                                         <div className="flex items-center space-x-3">
                                             <DocumentTextIcon className="w-8 h-8 text-gray-400" />
                                             <div>
-                                                <p className="font-medium text-gray-900">Invoice #{invoice.number}</p>
+                                                <p className="font-medium text-gray-900">{invoice.invoiceNumber || invoice.number || invoice.id}</p>
                                                 <p className="text-sm text-gray-500">{formatDate(invoice.createdAt)}</p>
                                             </div>
                                         </div>
@@ -229,8 +245,8 @@ const Billing = () => {
                                         <div className="flex items-center space-x-3">
                                             <BanknotesIcon className="w-8 h-8 text-green-600" />
                                             <div>
-                                                <p className="font-medium text-gray-900">Payout #{payout.id}</p>
-                                                <p className="text-sm text-gray-500">{formatDate(payout.createdAt)}</p>
+                                                <p className="font-medium text-gray-900">{payout.driverName || `Driver ${payout.driverId?.slice(0,8) || ''}`}</p>
+                                                <p className="text-sm text-gray-500">{payout.rides || 0} rides · {formatDate(payout.createdAt)}</p>
                                             </div>
                                         </div>
                                         <div className="text-right">
@@ -251,7 +267,7 @@ const Billing = () => {
             <Modal
                 isOpen={showInvoiceModal}
                 onClose={() => setShowInvoiceModal(false)}
-                title={`Invoice #${selectedInvoice?.number || ''}`}
+                title={`Invoice ${selectedInvoice?.invoiceNumber || selectedInvoice?.number || selectedInvoice?.id || ''}`}
                 size="large"
             >
                 {selectedInvoice && (

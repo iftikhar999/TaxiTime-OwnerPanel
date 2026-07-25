@@ -10,11 +10,24 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button, LoadingSpinner } from '../components/ui';
 import { tariffsAPI, zonesAPI } from '../services/api';
+import { formatAmount, useCurrency } from '../utils/currency';
 
 const Tariffs = () => {
+    // Re-render fares whenever the global currency code is set.
+    useCurrency();
     const [loading, setLoading] = useState(true);
     const [tariffs, setTariffs] = useState([]);
     const [zones, setZones] = useState([]);
+    // Read-only super-admin platform tariffs for FOOD and COURIER —
+    // owners can't change these, just see them.
+    const [platformTariffs, setPlatformTariffs] = useState(null);
+    useEffect(() => {
+        let cancelled = false;
+        tariffsAPI.getPlatformServiceTariffs()
+            .then(res => { if (!cancelled) setPlatformTariffs(res?.data || null); })
+            .catch(() => { /* silent — not critical for the rest of the page */ });
+        return () => { cancelled = true; };
+    }, []);
     const [showModal, setShowModal] = useState(false);
     const [editingTariff, setEditingTariff] = useState(null);
     const [formData, setFormData] = useState({
@@ -129,6 +142,46 @@ const Tariffs = () => {
         }
     };
 
+    // Bulk-select state for the Tariffs grid. Same pattern as Zones —
+    // a Set of ids, a sticky action bar that only appears when at least
+    // one tariff is ticked, and a sequential delete loop so we don't
+    // hammer the API or get partial success without UI feedback.
+    const [selectedTariffIds, setSelectedTariffIds] = useState(() => new Set());
+    const [bulkDeleting, setBulkDeleting] = useState(false);
+    const toggleTariffSelected = (id) => {
+        setSelectedTariffIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+    const selectAllTariffs = () => setSelectedTariffIds(new Set(tariffs.map((t) => t.id)));
+    const clearTariffSelection = () => setSelectedTariffIds(new Set());
+    const handleBulkDeleteTariffs = async () => {
+        const ids = Array.from(selectedTariffIds);
+        if (ids.length === 0) return;
+        if (!window.confirm(`Delete ${ids.length} tariff${ids.length === 1 ? '' : 's'}? This cannot be undone.`)) return;
+        setBulkDeleting(true);
+        const failed = [];
+        for (const id of ids) {
+            try {
+                await tariffsAPI.deleteTariff(id);
+            } catch (err) {
+                console.error('Bulk delete tariff failed:', id, err);
+                failed.push(id);
+            }
+        }
+        setBulkDeleting(false);
+        clearTariffSelection();
+        await loadData();
+        if (failed.length === 0) {
+            toast.success(`Deleted ${ids.length} tariff${ids.length === 1 ? '' : 's'}`);
+        } else {
+            toast.error(`Deleted ${ids.length - failed.length} of ${ids.length}; ${failed.length} failed`);
+        }
+    };
+
     const handleToggle = async (tariffId) => {
         try {
             await tariffsAPI.toggleTariff(tariffId);
@@ -167,19 +220,114 @@ const Tariffs = () => {
                         Manage independent tariffs - No vehicle type required!
                     </p>
                 </div>
-                <Button onClick={handleCreate}>
-                    <PlusIcon className="h-5 w-5 mr-2" />
-                    Create Tariff
-                </Button>
+                <div className="flex items-center gap-2">
+                    {tariffs.length > 0 && (
+                        <Button
+                            variant="secondary"
+                            onClick={selectedTariffIds.size === tariffs.length ? clearTariffSelection : selectAllTariffs}
+                        >
+                            {selectedTariffIds.size === tariffs.length ? 'Clear selection' : 'Select all'}
+                        </Button>
+                    )}
+                    <Button onClick={handleCreate}>
+                        <PlusIcon className="h-5 w-5 mr-2" />
+                        Create Tariff
+                    </Button>
+                </div>
             </div>
+
+            {/* Platform service tariffs (read-only) — Food and Courier
+                rates are set platform-wide by the super-admin. Owners
+                surface them here so operators can see what their food
+                and courier jobs will be priced at. */}
+            {platformTariffs && (
+                <div className="mb-6 rounded-lg border border-blue-200 bg-blue-50/50 p-4">
+                    <div className="flex items-start gap-2 mb-3">
+                        <div className="flex-1">
+                            <h3 className="text-sm font-semibold text-gray-900">Platform service tariffs</h3>
+                            <p className="text-xs text-gray-600 mt-0.5">Set by super-admin · applies to every company · read-only.</p>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {[
+                            { key: 'FOOD',    label: 'Food',    icon: '🍔' },
+                            { key: 'COURIER', label: 'Courier', icon: '📦' },
+                        ].map(({ key, label, icon }) => {
+                            const t = platformTariffs[key];
+                            if (!t) return null;
+                            return (
+                                <div key={key} className="rounded-md bg-white border border-gray-200 p-3">
+                                    <div className="flex items-center gap-2 mb-2">
+                                        <span className="text-lg">{icon}</span>
+                                        <span className="text-sm font-semibold text-gray-900">{label}</span>
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-2 text-xs">
+                                        <div>
+                                            <div className="text-gray-500">Base fare</div>
+                                            <div className="font-mono text-gray-900">{formatAmount(t.baseFare, t.currency)}</div>
+                                        </div>
+                                        <div>
+                                            <div className="text-gray-500">Per km</div>
+                                            <div className="font-mono text-gray-900">{formatAmount(t.perKmRate, t.currency)}</div>
+                                        </div>
+                                        {key === 'COURIER' && (
+                                            <div>
+                                                <div className="text-gray-500">Per stop</div>
+                                                <div className="font-mono text-gray-900">{formatAmount(t.perStopFee, t.currency)}</div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
+            {/* Bulk-delete action bar — visible only when at least one
+                tariff is ticked. Sticky so it stays at the top while
+                scrolling a long grid. */}
+            {selectedTariffIds.size > 0 && (
+                <div className="sticky top-0 z-10 mb-4 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-center justify-between shadow-sm">
+                    <div className="text-sm text-amber-900">
+                        <strong>{selectedTariffIds.size}</strong> tariff{selectedTariffIds.size === 1 ? '' : 's'} selected
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Button variant="secondary" onClick={clearTariffSelection} disabled={bulkDeleting}>
+                            Cancel
+                        </Button>
+                        <Button
+                            onClick={handleBulkDeleteTariffs}
+                            disabled={bulkDeleting}
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                        >
+                            {bulkDeleting ? 'Deleting…' : `Delete ${selectedTariffIds.size} tariff${selectedTariffIds.size === 1 ? '' : 's'}`}
+                        </Button>
+                    </div>
+                </div>
+            )}
 
             {/* Tariffs Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {tariffs.map((tariff) => (
+                {tariffs.map((tariff) => {
+                    const isSelected = selectedTariffIds.has(tariff.id);
+                    return (
                     <div
                         key={tariff.id}
-                        className="bg-white rounded-lg shadow-sm border border-gray-200 p-6"
+                        className={`bg-white rounded-lg shadow-sm border p-6 relative ${isSelected ? 'border-blue-500 ring-2 ring-blue-200' : 'border-gray-200'}`}
                     >
+                        {/* Bulk-select tick — top-left of card. */}
+                        <label
+                            className="absolute top-2 left-2 z-10 bg-white rounded shadow border border-gray-200 p-1.5 cursor-pointer hover:bg-blue-50"
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleTariffSelected(tariff.id)}
+                                className="h-4 w-4 text-blue-600 rounded"
+                            />
+                        </label>
                         {/* Header */}
                         <div className="flex items-start justify-between mb-4">
                             <div className="flex-1">
@@ -203,19 +351,19 @@ const Tariffs = () => {
                         <div className="space-y-2 mb-4">
                             <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">Base Fare:</span>
-                                <span className="font-medium">${tariff.baseFare}</span>
+                                <span className="font-medium">{formatAmount(tariff.baseFare)}</span>
                             </div>
                             <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">Per Km:</span>
-                                <span className="font-medium">${tariff.perKmRate}</span>
+                                <span className="font-medium">{formatAmount(tariff.perKmRate)}</span>
                             </div>
                             <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">Per Min:</span>
-                                <span className="font-medium">${tariff.perMinuteRate}</span>
+                                <span className="font-medium">{formatAmount(tariff.perMinuteRate)}</span>
                             </div>
                             <div className="flex justify-between text-sm">
                                 <span className="text-gray-600">Minimum:</span>
-                                <span className="font-medium">${tariff.minimumFare}</span>
+                                <span className="font-medium">{formatAmount(tariff.minimumFare)}</span>
                             </div>
                         </div>
 
@@ -263,6 +411,7 @@ const Tariffs = () => {
                                 </button>
                                 <button
                                     onClick={() => handleDelete(tariff.id)}
+                                    /* per-card delete kept; bulk-delete bar handles multi */
                                     className="p-1.5 text-gray-600 hover:text-red-600 hover:bg-red-50 rounded"
                                     disabled={tariff.ridesCount > 0}
                                 >
@@ -271,7 +420,8 @@ const Tariffs = () => {
                             </div>
                         </div>
                     </div>
-                ))}
+                    );
+                })}
             </div>
 
             {tariffs.length === 0 && (

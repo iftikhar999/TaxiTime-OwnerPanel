@@ -1,4 +1,5 @@
 import { Card } from '../ui';
+import { formatAmount, useCurrency } from '../../utils/currency';
 
 const ZONE_TEMPLATES = [
     {
@@ -126,6 +127,7 @@ const ZONE_TEMPLATES = [
 ];
 
 const ZoneTemplates = ({ onSelectTemplate, onClose }) => {
+    useCurrency();
     return (
         <div className="space-y-4">
             <div className="flex items-center justify-between mb-4">
@@ -177,7 +179,7 @@ const ZoneTemplates = ({ onSelectTemplate, onClose }) => {
                             {/* Pricing Preview */}
                             <div className="text-xs text-gray-600 bg-gray-50 rounded p-2">
                                 <div className="font-semibold mb-1">Suggested Pricing:</div>
-                                <div>${template.suggestedPricing.baseFare.toFixed(2)} + ${template.suggestedPricing.perKmRate.toFixed(2)}/km</div>
+                                <div>{formatAmount(template.suggestedPricing.baseFare)} + {formatAmount(template.suggestedPricing.perKmRate)}/km</div>
                             </div>
                         </div>
                     </Card>

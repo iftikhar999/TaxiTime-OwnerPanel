@@ -6,7 +6,7 @@ import {
     BellIcon,
     ShieldCheckIcon
 } from '@heroicons/react/24/outline';
-import { Card, Button, LoadingSpinner, FormInput, FormTextarea } from '../components/ui';
+import { Card, Button, LoadingSpinner, FormInput } from '../components/ui';
 import { authAPI, settingsAPI } from '../services/api';
 import toast from 'react-hot-toast';
 
@@ -14,22 +14,15 @@ const Settings = () => {
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState('profile');
     
-    // Profile Settings
+    // Profile Settings — personal-account only. The `company` sub-object
+    // used to live here too but it duplicated every field already in the
+    // Company Profile page; removed to keep one source of truth.
     const [profileForm, setProfileForm] = useState({
         firstName: '',
         lastName: '',
         email: '',
         phone: '',
         avatar: '',
-        company: {
-            name: '',
-            address: '',
-            city: '',
-            state: '',
-            zipCode: '',
-            taxId: '',
-            licenseNumber: ''
-        }
     });
     
     // Password Settings
@@ -46,6 +39,11 @@ const Settings = () => {
         priceMultiplier: 1.0,
         enableSurgePrice: false,
         enableAutoDispatch: true,
+        autoDispatchRadiusKm: 5.0,
+        maxDispatchRadiusKm: 10.0,
+        // Seconds a driver has to accept an offer before it's auto-unassigned
+        // and requeued. Backed by `companies.autoAssignTimeoutSeconds`.
+        autoAssignTimeoutSeconds: 30,
         requireDriverPhoto: true,
         enableCashPayments: true
     });
@@ -83,23 +81,26 @@ const Settings = () => {
                 email: user.email || '',
                 phone: user.phone || '',
                 avatar: user.avatar || '',
-                company: {
-                    name: user.company?.name || '',
-                    address: user.company?.address || '',
-                    city: user.company?.city || '',
-                    state: user.company?.state || '',
-                    zipCode: user.company?.zipCode || '',
-                    taxId: user.company?.taxId || '',
-                    licenseNumber: user.company?.licenseNumber || ''
-                }
             });
             
             // Load dispatch settings
             const operationalResponse = await settingsAPI.getOperationalSettings().catch(() => ({}));
             const operationalSettings = operationalResponse?.settings || operationalResponse || {};
+            
+            // Load auto-dispatch settings
+            const autoDispatchResponse = await settingsAPI.getAutoDispatchSettings().catch(() => ({}));
+            const autoDispatchSettings = autoDispatchResponse?.data || {};
+            
             setDispatchSettings(prevSettings => ({
                 ...prevSettings,
-                ...operationalSettings
+                ...operationalSettings,
+                autoDispatchRadiusKm: autoDispatchSettings.radiusKm || 5.0,
+                maxDispatchRadiusKm: autoDispatchSettings.maxRadiusKm || 10.0,
+                enableAutoDispatch: autoDispatchSettings.enabled !== false, // Default to true
+                // Prefer the operational column; the API returns it under the same name.
+                autoAssignTimeoutSeconds:
+                    operationalSettings.autoAssignTimeoutSeconds ??
+                    prevSettings.autoAssignTimeoutSeconds,
             }));
 
             // Load notification settings
@@ -156,11 +157,21 @@ const Settings = () => {
         event.preventDefault();
         try {
             setSavingDispatch(true);
+            
+            // Save operational settings
             await settingsAPI.updateOperationalSettings(dispatchSettings);
+            
+            // Save auto-dispatch settings separately
+            await settingsAPI.updateAutoDispatchSettings({
+                enabled: dispatchSettings.enableAutoDispatch,
+                radiusKm: dispatchSettings.autoDispatchRadiusKm,
+                maxRadiusKm: dispatchSettings.maxDispatchRadiusKm
+            });
+            
             toast.success('Dispatch settings updated successfully');
         } catch (error) {
             console.error('Dispatch settings error:', error);
-            toast.error('Failed to update dispatch settings');
+            toast.error(error.response?.data?.error || 'Failed to update dispatch settings');
         } finally {
             setSavingDispatch(false);
         }
@@ -190,7 +201,10 @@ const Settings = () => {
     }
 
     const tabs = [
-        { id: 'profile', name: 'Profile & Company', icon: UserIcon },
+        // Tab renamed: this is now the user's personal account, not the
+        // company. Company-wide settings live in the Company Profile
+        // page (see the pointer card on the profile tab).
+        { id: 'profile', name: 'My Profile', icon: UserIcon },
         { id: 'security', name: 'Security', icon: ShieldCheckIcon },
         { id: 'dispatch', name: 'Dispatch Settings', icon: CogIcon },
         { id: 'notifications', name: 'Notifications', icon: BellIcon }
@@ -272,85 +286,6 @@ const Settings = () => {
                         </form>
                     </Card>
 
-                    {/* Company Information */}
-                    <Card>
-                        <div className="flex items-center space-x-2 mb-4">
-                            <CogIcon className="w-5 h-5 text-blue-600" />
-                            <h2 className="text-lg font-semibold text-gray-900">Company Information</h2>
-                        </div>
-                        <form onSubmit={handleProfileSubmit} className="space-y-4">
-                            <FormInput
-                                label="Company Name"
-                                value={profileForm.company.name}
-                                onChange={(e) => setProfileForm(prev => ({
-                                    ...prev,
-                                    company: { ...prev.company, name: e.target.value }
-                                }))}
-                                required
-                            />
-                            <FormTextarea
-                                label="Address"
-                                value={profileForm.company.address}
-                                onChange={(e) => setProfileForm(prev => ({
-                                    ...prev,
-                                    company: { ...prev.company, address: e.target.value }
-                                }))}
-                                rows={3}
-                            />
-                            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <FormInput
-                                    label="City"
-                                    value={profileForm.company.city}
-                                    onChange={(e) => setProfileForm(prev => ({
-                                        ...prev,
-                                        company: { ...prev.company, city: e.target.value }
-                                    }))}
-                                />
-                                <FormInput
-                                    label="State"
-                                    value={profileForm.company.state}
-                                    onChange={(e) => setProfileForm(prev => ({
-                                        ...prev,
-                                        company: { ...prev.company, state: e.target.value }
-                                    }))}
-                                />
-                                <FormInput
-                                    label="Zip Code"
-                                    value={profileForm.company.zipCode}
-                                    onChange={(e) => setProfileForm(prev => ({
-                                        ...prev,
-                                        company: { ...prev.company, zipCode: e.target.value }
-                                    }))}
-                                />
-                            </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <FormInput
-                                    label="Tax ID"
-                                    value={profileForm.company.taxId}
-                                    onChange={(e) => setProfileForm(prev => ({
-                                        ...prev,
-                                        company: { ...prev.company, taxId: e.target.value }
-                                    }))}
-                                />
-                                <FormInput
-                                    label="License Number"
-                                    value={profileForm.company.licenseNumber}
-                                    onChange={(e) => setProfileForm(prev => ({
-                                        ...prev,
-                                        company: { ...prev.company, licenseNumber: e.target.value }
-                                    }))}
-                                />
-                            </div>
-                            <Button
-                                type="submit"
-                                variant="primary"
-                                loading={savingProfile}
-                                className="w-full"
-                            >
-                                Update Company Info
-                            </Button>
-                        </form>
-                    </Card>
                 </div>
             )}
 
@@ -426,6 +361,63 @@ const Settings = () => {
                                 min="1"
                                 max="60"
                             />
+                        </div>
+                        
+                        {/* Auto-Dispatch Radius Configuration */}
+                        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                            <h3 className="text-sm font-semibold text-blue-900 mb-3">Auto-Dispatch Settings</h3>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <FormInput
+                                        label="Auto-Dispatch Radius (km)"
+                                        type="number"
+                                        step="0.5"
+                                        value={dispatchSettings.autoDispatchRadiusKm || 5}
+                                        onChange={(e) => setDispatchSettings(prev => ({ 
+                                            ...prev, 
+                                            autoDispatchRadiusKm: parseFloat(e.target.value) 
+                                        }))}
+                                        min="0.5"
+                                        max="50"
+                                        helpText="Radius to search for drivers when auto-dispatch is enabled"
+                                    />
+                                </div>
+                                <div>
+                                    <FormInput
+                                        label="Max Dispatch Radius (km)"
+                                        type="number"
+                                        step="1"
+                                        value={dispatchSettings.maxDispatchRadiusKm || 10}
+                                        onChange={(e) => setDispatchSettings(prev => ({ 
+                                            ...prev, 
+                                            maxDispatchRadiusKm: parseFloat(e.target.value) 
+                                        }))}
+                                        min="1"
+                                        max="100"
+                                        helpText="Maximum radius for driver search (fallback)"
+                                    />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                                <div>
+                                    <FormInput
+                                        label="Job Offer Timeout (seconds)"
+                                        type="number"
+                                        step="1"
+                                        value={dispatchSettings.autoAssignTimeoutSeconds || 30}
+                                        onChange={(e) => setDispatchSettings(prev => ({
+                                            ...prev,
+                                            autoAssignTimeoutSeconds: parseInt(e.target.value, 10)
+                                        }))}
+                                        min="5"
+                                        max="300"
+                                        helpText="How long a driver has to accept a job offer before it's auto-unassigned and requeued (typical: 15–30)"
+                                    />
+                                </div>
+                            </div>
+                            <p className="text-xs text-blue-700 mt-2">
+                                ℹ️ Auto-dispatch will first try drivers in the same zone (queue-based), then search within this radius for the nearest available driver.
+                            </p>
                         </div>
                         
                         <div className="space-y-4">

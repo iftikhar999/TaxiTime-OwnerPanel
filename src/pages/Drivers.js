@@ -17,6 +17,8 @@ import {
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { driversAPI } from '../services/api';
+import { exportRowsToCsv } from '../utils/csv';
+import PaginationBar from '../components/ui/PaginationBar';
 
 const Drivers = () => {
     const [drivers, setDrivers] = useState([]);
@@ -27,6 +29,8 @@ const Drivers = () => {
     const [selectedDriver, setSelectedDriver] = useState(null);
     const [searchTerm, setSearchTerm] = useState('');
     const [statusFilter, setStatusFilter] = useState('all');
+    const [page, setPage] = useState(1);
+    const [pageSize, setPageSize] = useState(10);
     const [driverForm, setDriverForm] = useState({
         firstName: '',
         lastName: '',
@@ -40,7 +44,14 @@ const Drivers = () => {
         emergencyPhone: '',
         password: '',
         status: 'ACTIVE',
-        role: 'DRIVER' // Add role field with default value
+        role: 'DRIVER',
+        driverType: 'CONTRACTOR',
+        commissionPct: 20,
+        fixedPayPerRide: '',
+        weeklyRent: 0,
+        payoutFrequency: 'WEEKLY',
+        ownsVehicle: true,
+        allowedServiceTypes: ['TAXI'], // 🎯 what service(s) this driver can run
     });
 
     useEffect(() => {
@@ -164,7 +175,13 @@ const Drivers = () => {
             emergencyContact: '',
             emergencyPhone: '',
             password: '',
-            status: 'ACTIVE'
+            status: 'ACTIVE',
+            driverType: 'CONTRACTOR',
+            commissionPct: 20,
+            fixedPayPerRide: '',
+            weeklyRent: 0,
+            payoutFrequency: 'WEEKLY',
+            ownsVehicle: true,
         });
         setSelectedDriver(null);
     };
@@ -190,7 +207,16 @@ const Drivers = () => {
             emergencyPhone: driver.emergencyPhone || '',
             password: '', // Never populate password on edit
             status: (driver.status || 'active').toUpperCase(),
-            role: driver.role || 'DRIVER' // Add role field
+            role: driver.role || 'DRIVER',
+            driverType: driver.driverType || 'CONTRACTOR',
+            commissionPct: driver.commissionPct ?? 20,
+            fixedPayPerRide: driver.fixedPayPerRide ?? '',
+            weeklyRent: driver.weeklyRent ?? 0,
+            payoutFrequency: driver.payoutFrequency || 'WEEKLY',
+            ownsVehicle: driver.ownsVehicle ?? true,
+            allowedServiceTypes: Array.isArray(driver.allowedServiceTypes) && driver.allowedServiceTypes.length > 0
+              ? driver.allowedServiceTypes
+              : ['TAXI'],
         });
         setShowEditModal(true);
     };
@@ -224,13 +250,47 @@ const Drivers = () => {
         }
     };
 
+    const getDriverFullName = (d) => `${d?.firstName || ''} ${d?.lastName || ''}`.trim();
+
     const filteredDrivers = drivers.filter(driver => {
-        const matchesSearch = driver.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            driver.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            driver.phone.includes(searchTerm);
+        const term = (searchTerm || '').toLowerCase();
+        const fullName = getDriverFullName(driver).toLowerCase();
+        const matchesSearch = fullName.includes(term) ||
+            (driver.email || '').toLowerCase().includes(term) ||
+            (driver.phone || '').includes(searchTerm || '');
         const matchesStatus = statusFilter === 'all' || (driver.status || '').toLowerCase() === statusFilter.toLowerCase();
         return matchesSearch && matchesStatus;
     });
+
+    // Reset to page 1 when filters change
+    useEffect(() => { setPage(1); }, [searchTerm, statusFilter, pageSize]);
+
+    // Client-side pagination slice
+    const totalFiltered = filteredDrivers.length;
+    const pagedDrivers = filteredDrivers.slice((page - 1) * pageSize, page * pageSize);
+
+    const handleExportCsv = () => {
+        if (filteredDrivers.length === 0) { toast.error('No drivers to export'); return; }
+        exportRowsToCsv(
+            `drivers-${new Date().toISOString().slice(0, 10)}.csv`,
+            filteredDrivers,
+            [
+                { key: 'id', label: 'ID' },
+                { key: 'firstName', label: 'First Name' },
+                { key: 'lastName', label: 'Last Name' },
+                { key: 'email', label: 'Email' },
+                { key: 'phone', label: 'Phone' },
+                { key: 'licenseNumber', label: 'License #' },
+                { label: 'License Expiry', get: (d) => d.licenseExpiry ? new Date(d.licenseExpiry).toISOString().slice(0, 10) : '' },
+                { key: 'role', label: 'Role' },
+                { key: 'status', label: 'Status' },
+                { key: 'city', label: 'City' },
+                { key: 'rating', label: 'Rating' },
+                { key: 'driverType', label: 'Driver Type' },
+                { key: 'commissionPct', label: 'Commission %' },
+            ]
+        );
+    };
 
     const stats = {
         total: drivers.length,
@@ -247,13 +307,21 @@ const Drivers = () => {
                     <h1 className="text-2xl font-bold text-gray-900">Driver Management</h1>
                     <p className="text-gray-600">Manage your company drivers and their profiles</p>
                 </div>
-                <button
-                    onClick={() => setShowAddModal(true)}
-                    className="btn-primary flex items-center space-x-2"
-                >
-                    <PlusIcon className="w-5 h-5" />
-                    <span>Add Driver</span>
-                </button>
+                <div className="flex items-center gap-2">
+                    <button
+                        onClick={handleExportCsv}
+                        className="px-4 py-2 border border-gray-300 rounded-lg bg-white text-gray-700 hover:bg-gray-50 text-sm"
+                    >
+                        Export CSV
+                    </button>
+                    <button
+                        onClick={() => setShowAddModal(true)}
+                        className="btn-primary flex items-center space-x-2"
+                    >
+                        <PlusIcon className="w-5 h-5" />
+                        <span>Add Driver</span>
+                    </button>
+                </div>
             </div>
 
             {/* Stats Cards */}
@@ -369,7 +437,7 @@ const Drivers = () => {
                                 </tr>
                             </thead>
                             <tbody className="bg-white divide-y divide-gray-200">
-                                {filteredDrivers.map((driver) => (
+                                {pagedDrivers.map((driver) => (
                                     <tr key={driver.id} className="hover:bg-gray-50">
                                         <td className="px-6 py-4">
                                             <div className="flex items-center">
@@ -380,7 +448,7 @@ const Drivers = () => {
                                                 </div>
                                                 <div className="ml-4">
                                                     <div className="text-sm font-medium text-gray-900">
-                                                        {driver.name}
+                                                        {getDriverFullName(driver) || '—'}
                                                     </div>
                                                     <div className="text-sm text-gray-500">
                                                         {driver.city}
@@ -452,178 +520,232 @@ const Drivers = () => {
                                 ))}
                             </tbody>
                         </table>
+                        <PaginationBar
+                            page={page}
+                            pageSize={pageSize}
+                            totalCount={totalFiltered}
+                            onPageChange={setPage}
+                            onPageSizeChange={setPageSize}
+                        />
                     </div>
                 )}
             </div>
 
             {/* Add Driver Modal */}
             {showAddModal && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50">
-                    <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-screen overflow-y-auto">
-                        <h2 className="text-lg font-semibold text-gray-900 mb-4">Add New Driver</h2>
-                        <form onSubmit={handleAddDriver} className="space-y-4">
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">First Name *</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.firstName}
-                                        onChange={(e) => setDriverForm({ ...driverForm, firstName: e.target.value })}
-                                        placeholder="John"
-                                        required
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Last Name *</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.lastName}
-                                        onChange={(e) => setDriverForm({ ...driverForm, lastName: e.target.value })}
-                                        placeholder="Doe"
-                                        required
-                                    />
-                                </div>
+                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto">
+                        <div className="sticky top-0 z-10 px-6 py-4 bg-gradient-to-r from-blue-600 to-indigo-600 text-white flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center text-xl">🪪</div>
+                            <div className="flex-1">
+                                <h2 className="text-lg font-bold">Add new driver</h2>
+                                <p className="text-xs text-white/85">Login credentials are emailed once they're saved.</p>
                             </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Email *</label>
-                                    <input
-                                        type="email"
-                                        className="input"
-                                        value={driverForm.email}
-                                        onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
-                                        placeholder="driver@example.com"
-                                        required
-                                    />
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Used to login to the driver mobile app
-                                    </p>
+                            <button type="button" onClick={() => setShowAddModal(false)}
+                                aria-label="Close"
+                                className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center text-white text-xl leading-none">×</button>
+                        </div>
+                        <form onSubmit={handleAddDriver} className="space-y-5 px-6 py-6">
+                            {/* ── 👤 Personal information ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center text-base">👤</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Personal information</h3>
+                                        <p className="text-xs text-gray-500">Name, contact, and home address.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">First name *</label>
+                                        <input type="text" className="input" value={driverForm.firstName} onChange={(e) => setDriverForm({ ...driverForm, firstName: e.target.value })} placeholder="John" required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Last name *</label>
+                                        <input type="text" className="input" value={driverForm.lastName} onChange={(e) => setDriverForm({ ...driverForm, lastName: e.target.value })} placeholder="Doe" required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Email *</label>
+                                        <input type="email" className="input" value={driverForm.email} onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })} placeholder="driver@example.com" required />
+                                        <p className="text-[11px] text-gray-500 mt-1">Used to log into the driver app.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Phone *</label>
+                                        <input type="tel" className="input" value={driverForm.phone} onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })} placeholder="+1234567890" required />
+                                    </div>
+                                    <div className="md:col-span-2 lg:col-span-3">
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Address</label>
+                                        <input type="text" className="input" value={driverForm.address} onChange={(e) => setDriverForm({ ...driverForm, address: e.target.value })} placeholder="123 Main Street" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">City</label>
+                                        <input type="text" className="input" value={driverForm.city} onChange={(e) => setDriverForm({ ...driverForm, city: e.target.value })} placeholder="Los Angeles" />
+                                    </div>
                                 </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Phone *</label>
-                                    <input
-                                        type="tel"
-                                        className="input"
-                                        value={driverForm.phone}
-                                        onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })}
-                                        placeholder="+1234567890"
-                                        required
-                                    />
+                            </section>
+
+                            {/* ── 🔐 Account & access ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center text-base">🔐</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Account &amp; access</h3>
+                                        <p className="text-xs text-gray-500">App login + role + onboarding status.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Password *</label>
+                                        <input type="password" className="input" value={driverForm.password} onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })} placeholder="Minimum 6 characters" required minLength="6" />
+                                        <p className="text-[11px] text-gray-500 mt-1">Min 6 chars · driver app login.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">User type *</label>
+                                        <select className="input" value={driverForm.role} onChange={(e) => setDriverForm({ ...driverForm, role: e.target.value })} required>
+                                            <option value="DRIVER">Driver — mobile app</option>
+                                            <option value="DISPATCHER">Dispatcher — web console</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Status</label>
+                                        <select className="input" value={driverForm.status} onChange={(e) => setDriverForm({ ...driverForm, status: e.target.value })}>
+                                            <option value="PENDING">Pending</option>
+                                            <option value="ACTIVE">Active</option>
+                                            <option value="INACTIVE">Inactive</option>
+                                            <option value="SUSPENDED">Suspended</option>
+                                        </select>
+                                    </div>
                                 </div>
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Password *</label>
-                                <input
-                                    type="password"
-                                    className="input"
-                                    value={driverForm.password}
-                                    onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
-                                    placeholder="Minimum 6 characters"
-                                    required
-                                    minLength="6"
-                                />
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Login password for driver mobile app
-                                </p>
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
-                                <textarea
-                                    className="input"
-                                    rows="2"
-                                    value={driverForm.address}
-                                    onChange={(e) => setDriverForm({ ...driverForm, address: e.target.value })}
-                                    placeholder="123 Main Street"
-                                />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">City</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.city}
-                                        onChange={(e) => setDriverForm({ ...driverForm, city: e.target.value })}
-                                        placeholder="Los Angeles"
-                                    />
+                            </section>
+
+                            {/* ── 🪪 License & emergency ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-base">🪪</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">License &amp; emergency</h3>
+                                        <p className="text-xs text-gray-500">Driving licence and next-of-kin contact.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">License number *</label>
+                                        <input type="text" className="input" value={driverForm.licenseNumber} onChange={(e) => setDriverForm({ ...driverForm, licenseNumber: e.target.value })} placeholder="DL123456789" required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">License expiry *</label>
+                                        <input type="date" className="input" value={driverForm.licenseExpiry} onChange={(e) => setDriverForm({ ...driverForm, licenseExpiry: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Emergency contact</label>
+                                        <input type="text" className="input" value={driverForm.emergencyContact} onChange={(e) => setDriverForm({ ...driverForm, emergencyContact: e.target.value })} placeholder="Jane Doe" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Emergency phone</label>
+                                        <input type="tel" className="input" value={driverForm.emergencyPhone} onChange={(e) => setDriverForm({ ...driverForm, emergencyPhone: e.target.value })} placeholder="+1234567890" />
+                                    </div>
                                 </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">License Number *</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.licenseNumber}
-                                        onChange={(e) => setDriverForm({ ...driverForm, licenseNumber: e.target.value })}
-                                        placeholder="DL123456789"
-                                        required
-                                    />
+                            </section>
+
+                            {/* ── 🚗 Services this driver is qualified for ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-base">🚗</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Services this driver runs</h3>
+                                        <p className="text-xs text-gray-500">Drives which jobs they receive AND which vehicles they can be assigned to.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {[
+                                        { key: 'TAXI',     icon: '🚕', label: 'Taxi',     desc: 'Passenger ride bookings' },
+                                        { key: 'DELIVERY', icon: '🍔', label: 'Food',     desc: 'Restaurant & grocery orders' },
+                                        { key: 'COURIER',  icon: '📦', label: 'Courier',  desc: 'Parcel & multi-stop deliveries' },
+                                    ].map(({ key, icon, label, desc }) => {
+                                        const checked = (driverForm.allowedServiceTypes || ['TAXI']).includes(key);
+                                        return (
+                                            <label key={key} className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${checked ? 'bg-indigo-50 border-indigo-400' : 'bg-white border-gray-200 hover:bg-gray-50'}`}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(e) => {
+                                                        const current = new Set(driverForm.allowedServiceTypes || ['TAXI']);
+                                                        if (e.target.checked) current.add(key); else current.delete(key);
+                                                        const next = Array.from(current);
+                                                        setDriverForm({ ...driverForm, allowedServiceTypes: next.length > 0 ? next : ['TAXI'] });
+                                                    }}
+                                                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                                />
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span>{icon}</span>
+                                                        <span className="text-sm font-semibold text-gray-900">{label}</span>
+                                                    </div>
+                                                    <p className="text-[11px] text-gray-500 mt-0.5">{desc}</p>
+                                                </div>
+                                            </label>
+                                        );
+                                    })}
                                 </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">License Expiry *</label>
-                                    <input
-                                        type="date"
-                                        className="input"
-                                        value={driverForm.licenseExpiry}
-                                        onChange={(e) => setDriverForm({ ...driverForm, licenseExpiry: e.target.value })}
-                                        required
-                                    />
+                            </section>
+
+                            {/* ── 💰 Pay configuration ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center text-base">💰</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Pay configuration</h3>
+                                        <p className="text-xs text-gray-500">How this driver gets paid by the company.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Driver type</label>
+                                        <select className="input" value={driverForm.driverType} onChange={(e) => setDriverForm({ ...driverForm, driverType: e.target.value, ownsVehicle: e.target.value === 'CONTRACTOR' })}>
+                                            <option value="CONTRACTOR">Contractor (own car)</option>
+                                            <option value="EMPLOYEE">Employee (company car)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Payout frequency</label>
+                                        <select className="input" value={driverForm.payoutFrequency} onChange={(e) => setDriverForm({ ...driverForm, payoutFrequency: e.target.value })}>
+                                            <option value="DAILY">Daily</option>
+                                            <option value="WEEKLY">Weekly</option>
+                                            <option value="BIWEEKLY">Bi-weekly</option>
+                                            <option value="MONTHLY">Monthly</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Commission %</label>
+                                        <input type="number" className="input" value={driverForm.commissionPct} onChange={(e) => setDriverForm({ ...driverForm, commissionPct: parseFloat(e.target.value) || 0 })} min="0" max="100" step="0.5" />
+                                        <p className="text-[11px] text-gray-500 mt-1">% of fare the company keeps.</p>
+                                    </div>
+                                    {driverForm.driverType === 'EMPLOYEE' && (
+                                        <>
+                                            <div>
+                                                <label className="block text-xs font-medium text-gray-700 mb-1">Fixed pay / ride</label>
+                                                <input type="number" className="input" value={driverForm.fixedPayPerRide} onChange={(e) => setDriverForm({ ...driverForm, fixedPayPerRide: e.target.value })} min="0" step="0.50" placeholder="e.g. 5.00" />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-medium text-gray-700 mb-1">Weekly rent</label>
+                                                <input type="number" className="input" value={driverForm.weeklyRent} onChange={(e) => setDriverForm({ ...driverForm, weeklyRent: parseFloat(e.target.value) || 0 })} min="0" step="5" placeholder="e.g. 200" />
+                                            </div>
+                                        </>
+                                    )}
+                                    <label className="flex items-center gap-2 mt-2 md:col-span-3">
+                                        <input
+                                            type="checkbox"
+                                            id="ownsVehicle"
+                                            checked={driverForm.ownsVehicle}
+                                            onChange={(e) => setDriverForm({ ...driverForm, ownsVehicle: e.target.checked })}
+                                            className="h-4 w-4 text-blue-600 border-gray-300 rounded"
+                                        />
+                                        <span className="text-sm text-gray-700">Driver owns their vehicle</span>
+                                    </label>
                                 </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">User Type *</label>
-                                    <select
-                                        className="input"
-                                        value={driverForm.role}
-                                        onChange={(e) => setDriverForm({ ...driverForm, role: e.target.value })}
-                                        required
-                                    >
-                                        <option value="DRIVER">Driver</option>
-                                        <option value="DISPATCHER">Dispatcher</option>
-                                    </select>
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Driver: Mobile app access | Dispatcher: Dispatch portal access
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-                                    <select
-                                        className="input"
-                                        value={driverForm.status}
-                                        onChange={(e) => setDriverForm({ ...driverForm, status: e.target.value })}
-                                    >
-                                        <option value="PENDING">Pending</option>
-                                        <option value="ACTIVE">Active</option>
-                                        <option value="INACTIVE">Inactive</option>
-                                        <option value="SUSPENDED">Suspended</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Emergency Contact</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.emergencyContact}
-                                        onChange={(e) => setDriverForm({ ...driverForm, emergencyContact: e.target.value })}
-                                        placeholder="Jane Doe"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Emergency Phone</label>
-                                    <input
-                                        type="tel"
-                                        className="input"
-                                        value={driverForm.emergencyPhone}
-                                        onChange={(e) => setDriverForm({ ...driverForm, emergencyPhone: e.target.value })}
-                                        placeholder="+1234567890"
-                                    />
-                                </div>
-                            </div>
-                            <div className="flex justify-end space-x-3 pt-4">
+                            </section>
+
+                            <div className="flex justify-end space-x-3 pt-2 border-t">
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -645,161 +767,218 @@ const Drivers = () => {
 
             {/* Edit Driver Modal */}
             {showEditModal && selectedDriver && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50">
-                    <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-screen overflow-y-auto">
-                        <h2 className="text-lg font-semibold text-gray-900 mb-4">Edit Driver</h2>
-                        <form onSubmit={handleEditDriver} className="space-y-4">
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">First Name</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.firstName}
-                                        onChange={(e) => setDriverForm({ ...driverForm, firstName: e.target.value })}
-                                        required
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Last Name</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.lastName}
-                                        onChange={(e) => setDriverForm({ ...driverForm, lastName: e.target.value })}
-                                        required
-                                    />
-                                </div>
+                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto">
+                        <div className="sticky top-0 z-10 px-6 py-4 bg-gradient-to-r from-amber-500 to-orange-500 text-white flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur flex items-center justify-center text-xl">✏️</div>
+                            <div className="flex-1">
+                                <h2 className="text-lg font-bold">Edit driver</h2>
+                                <p className="text-xs text-white/85">{selectedDriver.firstName} {selectedDriver.lastName}</p>
                             </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
-                                    <input
-                                        type="email"
-                                        className="input"
-                                        value={driverForm.email}
-                                        onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })}
-                                        required
-                                    />
+                            <button type="button" onClick={() => setShowEditModal(false)}
+                                aria-label="Close"
+                                className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center text-white text-xl leading-none">×</button>
+                        </div>
+                        <form onSubmit={handleEditDriver} className="space-y-5 px-6 py-6">
+                            {/* ── 👤 Personal information ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center text-base">👤</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Personal information</h3>
+                                        <p className="text-xs text-gray-500">Name, contact, and home address.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">First name *</label>
+                                        <input type="text" className="input" value={driverForm.firstName} onChange={(e) => setDriverForm({ ...driverForm, firstName: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Last name *</label>
+                                        <input type="text" className="input" value={driverForm.lastName} onChange={(e) => setDriverForm({ ...driverForm, lastName: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Email *</label>
+                                        <input type="email" className="input" value={driverForm.email} onChange={(e) => setDriverForm({ ...driverForm, email: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Phone *</label>
+                                        <input type="tel" className="input" value={driverForm.phone} onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })} required />
+                                    </div>
+                                    <div className="md:col-span-2 lg:col-span-3">
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Address</label>
+                                        <input type="text" className="input" value={driverForm.address} onChange={(e) => setDriverForm({ ...driverForm, address: e.target.value })} />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">City</label>
+                                        <input type="text" className="input" value={driverForm.city} onChange={(e) => setDriverForm({ ...driverForm, city: e.target.value })} />
+                                    </div>
                                 </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Phone</label>
-                                    <input
-                                        type="tel"
-                                        className="input"
-                                        value={driverForm.phone}
-                                        onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })}
-                                        required
-                                    />
+                            </section>
+
+                            {/* ── 🔐 Account & access ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center text-base">🔐</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Account &amp; access</h3>
+                                        <p className="text-xs text-gray-500">Login + role + onboarding status.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">New password</label>
+                                        <input type="password" className="input" value={driverForm.password} onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })} placeholder="Leave blank to keep current" minLength="6" />
+                                        <p className="text-[11px] text-gray-500 mt-1">Optional — only set to rotate the login.</p>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">User type *</label>
+                                        <select className="input" value={driverForm.role} onChange={(e) => setDriverForm({ ...driverForm, role: e.target.value })} required>
+                                            <option value="DRIVER">Driver — mobile app</option>
+                                            <option value="DISPATCHER">Dispatcher — web console</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Status</label>
+                                        <select className="input" value={driverForm.status} onChange={(e) => setDriverForm({ ...driverForm, status: e.target.value })}>
+                                            <option value="PENDING">Pending</option>
+                                            <option value="ACTIVE">Active</option>
+                                            <option value="INACTIVE">Inactive</option>
+                                            <option value="SUSPENDED">Suspended</option>
+                                        </select>
+                                    </div>
                                 </div>
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">New Password (Optional)</label>
-                                <input
-                                    type="password"
-                                    className="input"
-                                    value={driverForm.password}
-                                    onChange={(e) => setDriverForm({ ...driverForm, password: e.target.value })}
-                                    placeholder="Leave blank to keep current"
-                                    minLength="6"
-                                />
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Change login password for driver mobile app
-                                </p>
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1">Address</label>
-                                <textarea
-                                    className="input"
-                                    rows="2"
-                                    value={driverForm.address}
-                                    onChange={(e) => setDriverForm({ ...driverForm, address: e.target.value })}
-                                />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">City</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.city}
-                                        onChange={(e) => setDriverForm({ ...driverForm, city: e.target.value })}
-                                    />
+                            </section>
+
+                            {/* ── 🪪 License & emergency ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-base">🪪</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">License &amp; emergency</h3>
+                                        <p className="text-xs text-gray-500">Driving licence and next-of-kin contact.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">License number *</label>
+                                        <input type="text" className="input" value={driverForm.licenseNumber} onChange={(e) => setDriverForm({ ...driverForm, licenseNumber: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">License expiry *</label>
+                                        <input type="date" className="input" value={driverForm.licenseExpiry} onChange={(e) => setDriverForm({ ...driverForm, licenseExpiry: e.target.value })} required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Emergency contact</label>
+                                        <input type="text" className="input" value={driverForm.emergencyContact} onChange={(e) => setDriverForm({ ...driverForm, emergencyContact: e.target.value })} />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Emergency phone</label>
+                                        <input type="tel" className="input" value={driverForm.emergencyPhone} onChange={(e) => setDriverForm({ ...driverForm, emergencyPhone: e.target.value })} />
+                                    </div>
                                 </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">License Number</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.licenseNumber}
-                                        onChange={(e) => setDriverForm({ ...driverForm, licenseNumber: e.target.value })}
-                                        required
-                                    />
+                            </section>
+
+                            {/* ── 🚗 Services this driver is qualified for ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center text-base">🚗</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Services this driver runs</h3>
+                                        <p className="text-xs text-gray-500">Drives which jobs they receive AND which vehicles they can be assigned to.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    {[
+                                        { key: 'TAXI',     icon: '🚕', label: 'Taxi',     desc: 'Passenger ride bookings' },
+                                        { key: 'DELIVERY', icon: '🍔', label: 'Food',     desc: 'Restaurant & grocery orders' },
+                                        { key: 'COURIER',  icon: '📦', label: 'Courier',  desc: 'Parcel & multi-stop deliveries' },
+                                    ].map(({ key, icon, label, desc }) => {
+                                        const checked = (driverForm.allowedServiceTypes || ['TAXI']).includes(key);
+                                        return (
+                                            <label key={key} className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors ${checked ? 'bg-indigo-50 border-indigo-400' : 'bg-white border-gray-200 hover:bg-gray-50'}`}>
+                                                <input
+                                                    type="checkbox"
+                                                    checked={checked}
+                                                    onChange={(e) => {
+                                                        const current = new Set(driverForm.allowedServiceTypes || ['TAXI']);
+                                                        if (e.target.checked) current.add(key); else current.delete(key);
+                                                        const next = Array.from(current);
+                                                        setDriverForm({ ...driverForm, allowedServiceTypes: next.length > 0 ? next : ['TAXI'] });
+                                                    }}
+                                                    className="mt-0.5 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                                                />
+                                                <div className="flex-1 min-w-0">
+                                                    <div className="flex items-center gap-1.5">
+                                                        <span>{icon}</span>
+                                                        <span className="text-sm font-semibold text-gray-900">{label}</span>
+                                                    </div>
+                                                    <p className="text-[11px] text-gray-500 mt-0.5">{desc}</p>
+                                                </div>
+                                            </label>
+                                        );
+                                    })}
                                 </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">License Expiry</label>
-                                    <input
-                                        type="date"
-                                        className="input"
-                                        value={driverForm.licenseExpiry}
-                                        onChange={(e) => setDriverForm({ ...driverForm, licenseExpiry: e.target.value })}
-                                        required
-                                    />
+                            </section>
+
+                            {/* ── 💰 Pay configuration ── */}
+                            <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-5">
+                                <header className="flex items-center gap-2 mb-4">
+                                    <span className="w-8 h-8 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center text-base">💰</span>
+                                    <div>
+                                        <h3 className="text-sm font-semibold text-gray-900">Pay configuration</h3>
+                                        <p className="text-xs text-gray-500">How this driver gets paid by the company.</p>
+                                    </div>
+                                </header>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Driver type</label>
+                                        <select className="input" value={driverForm.driverType} onChange={(e) => setDriverForm({ ...driverForm, driverType: e.target.value, ownsVehicle: e.target.value === 'CONTRACTOR' })}>
+                                            <option value="CONTRACTOR">Contractor (own car)</option>
+                                            <option value="EMPLOYEE">Employee (company car)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Payout frequency</label>
+                                        <select className="input" value={driverForm.payoutFrequency} onChange={(e) => setDriverForm({ ...driverForm, payoutFrequency: e.target.value })}>
+                                            <option value="DAILY">Daily</option>
+                                            <option value="WEEKLY">Weekly</option>
+                                            <option value="BIWEEKLY">Bi-weekly</option>
+                                            <option value="MONTHLY">Monthly</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-medium text-gray-700 mb-1">Commission %</label>
+                                        <input type="number" className="input" value={driverForm.commissionPct} onChange={(e) => setDriverForm({ ...driverForm, commissionPct: parseFloat(e.target.value) || 0 })} min="0" max="100" step="0.5" />
+                                        <p className="text-[11px] text-gray-500 mt-1">% of fare the company keeps.</p>
+                                    </div>
+                                    {driverForm.driverType === 'EMPLOYEE' && (
+                                        <>
+                                            <div>
+                                                <label className="block text-xs font-medium text-gray-700 mb-1">Fixed pay / ride</label>
+                                                <input type="number" className="input" value={driverForm.fixedPayPerRide} onChange={(e) => setDriverForm({ ...driverForm, fixedPayPerRide: e.target.value })} min="0" step="0.50" placeholder="e.g. 5.00" />
+                                            </div>
+                                            <div>
+                                                <label className="block text-xs font-medium text-gray-700 mb-1">Weekly rent</label>
+                                                <input type="number" className="input" value={driverForm.weeklyRent} onChange={(e) => setDriverForm({ ...driverForm, weeklyRent: parseFloat(e.target.value) || 0 })} min="0" step="5" placeholder="e.g. 200" />
+                                            </div>
+                                        </>
+                                    )}
+                                    <label className="flex items-center gap-2 mt-2 md:col-span-3">
+                                        <input
+                                            type="checkbox"
+                                            id="editOwnsVehicle"
+                                            checked={driverForm.ownsVehicle}
+                                            onChange={(e) => setDriverForm({ ...driverForm, ownsVehicle: e.target.checked })}
+                                            className="h-4 w-4 text-blue-600 border-gray-300 rounded"
+                                        />
+                                        <span className="text-sm text-gray-700">Driver owns their vehicle</span>
+                                    </label>
                                 </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">User Type *</label>
-                                    <select
-                                        className="input"
-                                        value={driverForm.role}
-                                        onChange={(e) => setDriverForm({ ...driverForm, role: e.target.value })}
-                                        required
-                                    >
-                                        <option value="DRIVER">Driver</option>
-                                        <option value="DISPATCHER">Dispatcher</option>
-                                    </select>
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        Driver: Mobile app | Dispatcher: Dispatch portal
-                                    </p>
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
-                                    <select
-                                        className="input"
-                                        value={driverForm.status}
-                                        onChange={(e) => setDriverForm({ ...driverForm, status: e.target.value })}
-                                    >
-                                        <option value="PENDING">Pending</option>
-                                        <option value="ACTIVE">Active</option>
-                                        <option value="INACTIVE">Inactive</option>
-                                        <option value="SUSPENDED">Suspended</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Emergency Contact</label>
-                                    <input
-                                        type="text"
-                                        className="input"
-                                        value={driverForm.emergencyContact}
-                                        onChange={(e) => setDriverForm({ ...driverForm, emergencyContact: e.target.value })}
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-1">Emergency Phone</label>
-                                    <input
-                                        type="tel"
-                                        className="input"
-                                        value={driverForm.emergencyPhone}
-                                        onChange={(e) => setDriverForm({ ...driverForm, emergencyPhone: e.target.value })}
-                                    />
-                                </div>
-                            </div>
-                            <div className="flex justify-end space-x-3 pt-4">
+                            </section>
+
+                            <div className="flex justify-end space-x-3 pt-2 border-t">
                                 <button
                                     type="button"
                                     onClick={() => {
@@ -838,7 +1017,7 @@ const Drivers = () => {
                                     <UserIcon className="h-10 w-10 text-gray-600" />
                                 </div>
                                 <div>
-                                    <h3 className="text-xl font-semibold text-gray-900">{selectedDriver.name}</h3>
+                                    <h3 className="text-xl font-semibold text-gray-900">{getDriverFullName(selectedDriver) || '—'}</h3>
                                     <div className="flex items-center space-x-2 mt-1">
                                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(selectedDriver.status)}`}>
                                             {getStatusIcon(selectedDriver.status)}

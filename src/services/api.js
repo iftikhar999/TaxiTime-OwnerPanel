@@ -346,7 +346,53 @@ export const tariffsAPI = {
     toggleTariff: async (tariffId) => {
         const response = await api.post(`/owner/tariffs-v2/${tariffId}/toggle`);
         return response.data;
+    },
+
+    // Read-only mirror of the super-admin Food + Courier rates. Owners
+    // can't change these (super-admin sets them platform-wide); we
+    // surface them so fleet operators can see what their food/courier
+    // jobs will be priced at.
+    getPlatformServiceTariffs: async () => {
+        const response = await api.get('/owner/platform-service-tariffs');
+        return response.data;
     }
+};
+
+// Customer-bound tariffs (company_tariffs table). These drive the
+// passenger app's pricing — distinct from `tariffsAPI` above which
+// edits the legacy `tariffs` table used by dispatch + driver app.
+// Each row carries (serviceMode, vehicleType, activeTime window,
+// tariffKind) so multiple time-windowed rows can coexist for the
+// same (vehicleType, serviceMode) pair.
+export const customerTariffsAPI = {
+    list: async () => {
+        const response = await api.get('/owner/customer-tariffs');
+        return response.data;
+    },
+    create: async (payload) => {
+        const response = await api.post('/owner/customer-tariffs', payload);
+        return response.data;
+    },
+    update: async (id, payload) => {
+        const response = await api.put(`/owner/customer-tariffs/${id}`, payload);
+        return response.data;
+    },
+    remove: async (id, hard = false) => {
+        const response = await api.delete(`/owner/customer-tariffs/${id}${hard ? '?hard=true' : ''}`);
+        return response.data;
+    },
+    toggle: async (id) => {
+        const response = await api.post(`/owner/customer-tariffs/${id}/toggle`);
+        return response.data;
+    },
+    getPaymentMethods: async () => {
+        const response = await api.get('/owner/customer-tariffs/payment-methods');
+        return response.data;
+    },
+    setPaymentMethods: async (payload) => {
+        const response = await api.put('/owner/customer-tariffs/payment-methods', payload);
+        return response.data;
+    },
 };
 
 // Billing API
@@ -401,40 +447,46 @@ export const billingAPI = {
 };
 
 // Reports API
+// All report endpoints accept an optional ?serviceType=TAXI|DELIVERY|COURIER
+// (or "TAXI,DELIVERY" for multi-select, or "ALL"/empty for everything).
+// The backend filter lives in backend/routes/owner-reports.js::parseServiceTypeFilter.
+const buildServiceQs = (serviceType) =>
+    serviceType && serviceType !== 'ALL' ? `&serviceType=${encodeURIComponent(serviceType)}` : '';
+
 export const reportsAPI = {
     // Get ride performance report
-    getRidePerformance: async (startDate, endDate) => {
-        const response = await api.get(`/owner/reports/ride-performance?startDate=${startDate}&endDate=${endDate}`);
+    getRidePerformance: async (startDate, endDate, serviceType) => {
+        const response = await api.get(`/owner/reports/ride-performance?startDate=${startDate}&endDate=${endDate}${buildServiceQs(serviceType)}`);
         return response.data;
     },
 
     // Get earnings report
-    getEarningsReport: async (startDate, endDate) => {
-        const response = await api.get(`/owner/reports/earnings?startDate=${startDate}&endDate=${endDate}`);
+    getEarningsReport: async (startDate, endDate, serviceType) => {
+        const response = await api.get(`/owner/reports/earnings?startDate=${startDate}&endDate=${endDate}${buildServiceQs(serviceType)}`);
         return response.data;
     },
 
     // Get cancellation report
-    getCancellationReport: async (startDate, endDate) => {
-        const response = await api.get(`/owner/reports/cancellations?startDate=${startDate}&endDate=${endDate}`);
+    getCancellationReport: async (startDate, endDate, serviceType) => {
+        const response = await api.get(`/owner/reports/cancellations?startDate=${startDate}&endDate=${endDate}${buildServiceQs(serviceType)}`);
         return response.data;
     },
 
     // Get driver performance report
-    getDriverPerformance: async (startDate, endDate) => {
-        const response = await api.get(`/owner/reports/driver-performance?startDate=${startDate}&endDate=${endDate}`);
+    getDriverPerformance: async (startDate, endDate, serviceType) => {
+        const response = await api.get(`/owner/reports/driver-performance?startDate=${startDate}&endDate=${endDate}${buildServiceQs(serviceType)}`);
         return response.data;
     },
 
     // Get fleet utilization report
-    getFleetUtilization: async (startDate, endDate) => {
-        const response = await api.get(`/owner/reports/fleet-utilization?startDate=${startDate}&endDate=${endDate}`);
+    getFleetUtilization: async (startDate, endDate, serviceType) => {
+        const response = await api.get(`/owner/reports/fleet-utilization?startDate=${startDate}&endDate=${endDate}${buildServiceQs(serviceType)}`);
         return response.data;
     },
 
     // Get financial summary
-    getFinancialSummary: async (period = 'current_month') => {
-        const response = await api.get(`/owner/reports/financial-summary?period=${period}`);
+    getFinancialSummary: async (period = 'current_month', serviceType) => {
+        const response = await api.get(`/owner/reports/financial-summary?period=${period}${buildServiceQs(serviceType)}`);
         return response.data;
     },
 
@@ -511,6 +563,18 @@ export const settingsAPI = {
     // Update notification preferences
     updateNotificationSettings: async (notificationData) => {
         const response = await api.put('/owner/settings/notifications', notificationData);
+        return response.data;
+    },
+
+    // Get auto-dispatch configuration
+    getAutoDispatchSettings: async () => {
+        const response = await api.get('/owner/settings/auto-dispatch');
+        return response.data;
+    },
+
+    // Update auto-dispatch configuration
+    updateAutoDispatchSettings: async (autoDispatchData) => {
+        const response = await api.put('/owner/settings/auto-dispatch', autoDispatchData);
         return response.data;
     }
 };
@@ -615,6 +679,193 @@ export const paymentSettingsAPI = {
     removeStripeSettings: async () => {
         const response = await api.delete('/owner/payments/stripe');
         return response?.data ?? response;
+    },
+};
+
+// Settlement / Wallet API
+export const settlementsAPI = {
+    // Get all driver balances
+    getAllBalances: async () => {
+        const response = await api.get('/owner/settlements');
+        return response.data;
+    },
+    // Get single driver balance
+    getDriverBalance: async (driverId) => {
+        const response = await api.get(`/owner/settlements/${driverId}`);
+        return response.data;
+    },
+    // Get driver settlement history
+    getDriverHistory: async (driverId, params = {}) => {
+        const response = await api.get(`/owner/settlements/${driverId}/history`, { params });
+        return response.data;
+    },
+    // Generate settlement for a driver
+    generateSettlement: async (driverId, periodStart, periodEnd) => {
+        const response = await api.post(`/owner/settlements/${driverId}/generate`, { periodStart, periodEnd });
+        return response.data;
+    },
+    // Update settlement status (APPROVED / PAID / DISPUTED)
+    updateStatus: async (settlementId, status, notes) => {
+        const response = await api.patch(`/owner/settlements/${settlementId}/status`, { status, notes });
+        return response.data;
+    },
+    // Update driver pay configuration
+    updateDriverConfig: async (driverId, config) => {
+        const response = await api.put(`/owner/settlements/${driverId}/config`, config);
+        return response.data;
+    },
+    // Release settlement funds (CASH | STRIPE | BANK_TRANSFER).
+    // Backend: POST /api/owner/settlements/:settlementId/release.
+    // On STRIPE, the backend calls stripeService.createPayout; on
+    // CASH / BANK_TRANSFER it audits via the `payouts` table + marks PAID.
+    releasePayout: async (settlementId, method = 'CASH', extras = {}) => {
+        const response = await api.post(
+            `/owner/settlements/${settlementId}/release`,
+            { method, ...extras }
+        );
+        return response.data;
+    },
+};
+
+// ══════════════════════════════════════════════════════════
+// Report Pages API (Shift Reports, Closed Jobs, Driver Jobs, Driver Summary)
+// ══════════════════════════════════════════════════════════
+export const reportPagesAPI = {
+    getShiftReports: async (params = {}) => {
+        const response = await api.get('/owner/report-pages/shift-reports', { params });
+        return response.data;
+    },
+    getClosedJobs: async (params = {}) => {
+        const response = await api.get('/owner/report-pages/closed-jobs', { params });
+        return response.data;
+    },
+    getDriverJobs: async (params = {}) => {
+        const response = await api.get('/owner/report-pages/driver-jobs', { params });
+        return response.data;
+    },
+    getDriverSummary: async (params = {}) => {
+        const response = await api.get('/owner/report-pages/driver-summary', { params });
+        return response.data;
+    },
+};
+
+// Promo Codes API — owner manages their company's coupons.
+// Endpoints exist at /api/promo-codes (CRUD), authorized for OWNER role.
+export const promoCodesAPI = {
+    list: async () => {
+        const response = await api.get('/promo-codes');
+        return response.data;
+    },
+    create: async (payload) => {
+        const response = await api.post('/promo-codes', payload);
+        return response.data;
+    },
+    update: async (id, payload) => {
+        const response = await api.put(`/promo-codes/${id}`, payload);
+        return response.data;
+    },
+    remove: async (id) => {
+        const response = await api.delete(`/promo-codes/${id}`);
+        return response.data;
+    },
+};
+
+/**
+ * Merchant / restaurant management. Backed by /api/merchant/* on the
+ * server. Owner-side calls use ?merchantId= to target a specific
+ * merchant (resolveMerchant on the backend allows OWNER + COMPANY_ADMIN
+ * with a merchantId from their own company).
+ */
+export const merchantsAPI = {
+    list: async () => {
+        const r = await api.get('/merchant/admin/list');
+        return r.data;
+    },
+    create: async (payload) => {
+        const r = await api.post('/merchant/admin/create', payload);
+        return r.data;
+    },
+    linkUser: async (merchantId, body) => {
+        const r = await api.post(`/merchant/admin/${merchantId}/link-user`, body);
+        return r.data;
+    },
+    getProfile: async (merchantId) => {
+        const r = await api.get('/merchant/profile', { params: { merchantId } });
+        return r.data;
+    },
+    updateProfile: async (merchantId, body) => {
+        const r = await api.put('/merchant/profile', body, { params: { merchantId } });
+        return r.data;
+    },
+    toggleOpen: async (merchantId) => {
+        const r = await api.post('/merchant/toggle-open', {}, { params: { merchantId } });
+        return r.data;
+    },
+    getMenu: async (merchantId) => {
+        const r = await api.get('/merchant/menu', { params: { merchantId } });
+        return r.data;
+    },
+    createCategory: async (merchantId, body) => {
+        const r = await api.post('/merchant/menu/categories', body, { params: { merchantId } });
+        return r.data;
+    },
+    updateCategory: async (merchantId, categoryId, body) => {
+        const r = await api.put(`/merchant/menu/categories/${categoryId}`, body, { params: { merchantId } });
+        return r.data;
+    },
+    deleteCategory: async (merchantId, categoryId) => {
+        const r = await api.delete(`/merchant/menu/categories/${categoryId}`, { params: { merchantId } });
+        return r.data;
+    },
+    createItem: async (merchantId, body) => {
+        const r = await api.post('/merchant/menu/items', body, { params: { merchantId } });
+        return r.data;
+    },
+    updateItem: async (merchantId, itemId, body) => {
+        const r = await api.put(`/merchant/menu/items/${itemId}`, body, { params: { merchantId } });
+        return r.data;
+    },
+    deleteItem: async (merchantId, itemId) => {
+        const r = await api.delete(`/merchant/menu/items/${itemId}`, { params: { merchantId } });
+        return r.data;
+    },
+    listOrders: async (merchantId, params = {}) => {
+        const r = await api.get('/merchant/orders', { params: { merchantId, ...params } });
+        return r.data;
+    },
+    getOrder: async (merchantId, orderId) => {
+        const r = await api.get(`/merchant/orders/${orderId}`, { params: { merchantId } });
+        return r.data;
+    },
+    getStats: async (merchantId) => {
+        const r = await api.get('/merchant/stats', { params: { merchantId } });
+        return r.data;
+    },
+};
+
+// Subscription / paywall — backed by /api/owner/subscription/*. Used by
+// the layout banner (status), the paywall page (plans + pay redirect),
+// and the post-Checkout return handler (confirm).
+export const subscriptionAPI = {
+    getStatus: async () => {
+        const r = await api.get('/owner/subscription/status');
+        return r.data;
+    },
+    getPlans: async () => {
+        const r = await api.get('/owner/subscription/plans');
+        return r.data;
+    },
+    startCheckout: async (planId, returnUrl) => {
+        const r = await api.post('/owner/subscription/pay', { planId, returnUrl });
+        return r.data;
+    },
+    confirm: async (sessionId) => {
+        const r = await api.post('/owner/subscription/confirm', { sessionId });
+        return r.data;
+    },
+    getInvoices: async () => {
+        const r = await api.get('/owner/subscription/invoices');
+        return r.data;
     },
 };
 

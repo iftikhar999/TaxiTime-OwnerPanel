@@ -201,6 +201,18 @@ export const StatusBadge = ({ status, className = '' }) => {
             icon: XCircleIcon,
             label: 'Inactive'
         },
+        assigned: {
+            bg: 'bg-success-100',
+            text: 'text-success-800',
+            icon: CheckCircleIcon,
+            label: 'Assigned'
+        },
+        unassigned: {
+            bg: 'bg-gray-100',
+            text: 'text-gray-700',
+            icon: XCircleIcon,
+            label: 'Unassigned'
+        },
         pending: {
             bg: 'bg-warning-100',
             text: 'text-warning-800',
@@ -319,13 +331,21 @@ export const Alert = ({ type = 'info', title, children, className = '' }) => {
     );
 };
 
-// Modal Component
-export const Modal = ({ isOpen, onClose, title, children, size = 'medium', className = '' }) => {
+// Modal Component — gradient hero header + close button. Pass `subtitle`
+// for a one-line caption, `tone` to switch the gradient (default blue).
+export const Modal = ({ isOpen, onClose, title, subtitle, children, size = 'medium', tone = 'blue', className = '' }) => {
     const sizes = {
         small: 'max-w-md',
         medium: 'max-w-lg',
         large: 'max-w-2xl',
         xlarge: 'max-w-4xl'
+    };
+    const tones = {
+        blue:    'from-blue-600 to-indigo-600',
+        emerald: 'from-emerald-600 to-teal-600',
+        amber:   'from-amber-500 to-orange-500',
+        rose:    'from-rose-500 to-orange-500',
+        slate:   'from-slate-600 to-slate-800',
     };
 
     if (!isOpen) return null;
@@ -333,14 +353,22 @@ export const Modal = ({ isOpen, onClose, title, children, size = 'medium', class
     return (
         <div className="fixed inset-0 z-50 overflow-y-auto">
             <div className="flex min-h-screen items-center justify-center p-4">
-                <div className="fixed inset-0 bg-black bg-opacity-25" onClick={onClose} />
-                <div className={`relative bg-white rounded-lg shadow-xl w-full ${sizes[size]} ${className}`}>
+                <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={onClose} />
+                <div className={`relative bg-white rounded-2xl shadow-2xl w-full ${sizes[size]} max-h-[92vh] overflow-hidden flex flex-col ${className}`}>
                     {title && (
-                        <div className="border-b border-gray-200 px-6 py-4">
-                            <h3 className="text-lg font-medium text-gray-900">{title}</h3>
+                        <div className={`px-6 py-4 bg-gradient-to-r ${tones[tone] || tones.blue} text-white flex items-center gap-3 flex-shrink-0`}>
+                            <div className="flex-1 min-w-0">
+                                <h3 className="text-lg font-bold truncate">{title}</h3>
+                                {subtitle && <p className="text-xs text-white/85 truncate">{subtitle}</p>}
+                            </div>
+                            <button type="button" onClick={onClose}
+                                aria-label="Close"
+                                className="w-8 h-8 rounded-lg hover:bg-white/15 flex items-center justify-center text-white text-xl leading-none">
+                                ×
+                            </button>
                         </div>
                     )}
-                    <div className="p-6">
+                    <div className="p-6 overflow-y-auto">
                         {children}
                     </div>
                 </div>

@@ -6,14 +6,20 @@ const libraries = ['drawing', 'places'];
 
 const mapContainerStyle = {
     width: '100%',
-    height: '400px',
+    // Bumped from 400 to 600 so an owner with 50+ zones in one city
+    // sees the polygons clearly without squinting; the side panel
+    // already has room for it on lg+ screens.
+    height: '600px',
     borderRadius: '8px'
 };
 
 const zoneTypeColors = {
     AIRPORT: '#f59e0b',
     DOWNTOWN: '#3b82f6',
-    SUBURB: '#10b981',
+    // Dark red — matches the Suburb swatch in Zone Templates / Create
+    // Zone modal so the polygon colour the owner sees while drawing is
+    // the same one rendered on the overview map.
+    SUBURB: '#B91C1C',
     HIGHWAY: '#ef4444',
     CUSTOM: '#8b5cf6',
     CITY_CENTER: '#FF6B6B',
@@ -136,11 +142,25 @@ const ZoneOverviewMap = ({ zones = [], mapCenter = { lat: 40.7128, lng: -74.0060
                         return null;
                     }
 
-                    const color = zone.color || zoneTypeColors[zone.zoneType] || '#4F46E5';
-                    const opacity = zone.status === 'ACTIVE' ? (zone.fillOpacity || 0.3) : 0.1;
+                    // Saved colour wins, then per-type palette, then a neutral
+                    // indigo. The per-zone colour stored on creation can be a
+                    // pale stale value (#FFEAA7 from older builds), so when
+                    // the type is SUBURB and the saved colour is the legacy
+                    // pale yellow, force the dark-red instead.
+                    let color = zone.color || zoneTypeColors[zone.zoneType] || '#4F46E5';
+                    if (zone.zoneType === 'SUBURB' && (color === '#FFEAA7' || color === '#10b981')) {
+                        color = '#B91C1C';
+                    }
+                    // Bumped from 0.3 → 0.5 so polygons are obvious against
+                    // the basemap; inactive stays subtle.
+                    const opacity = zone.status === 'ACTIVE' ? (zone.fillOpacity || 0.5) : 0.15;
 
-                    // Render based on geometry type
-                    if (zone.geometryType === 'POLYGON' && zone.coordinates && zone.coordinates.length > 0) {
+                    // Render based on geometry type. Some legacy zones don't
+                    // carry geometryType — fall back to POLYGON if we have
+                    // a coordinate ring of 3+ points.
+                    const effectiveGeometry = zone.geometryType
+                        || (Array.isArray(zone.coordinates) && zone.coordinates.length >= 3 ? 'POLYGON' : null);
+                    if (effectiveGeometry === 'POLYGON' && zone.coordinates && zone.coordinates.length > 0) {
                         const paths = zone.coordinates.map(coord => ({
                             lat: coord.lat,
                             lng: coord.lng
@@ -166,7 +186,7 @@ const ZoneOverviewMap = ({ zones = [], mapCenter = { lat: 40.7128, lng: -74.0060
                                 }}
                             />
                         );
-                    } else if (zone.geometryType === 'CIRCLE' && zone.centerPoint && zone.radius) {
+                    } else if (effectiveGeometry === 'CIRCLE' && zone.centerPoint && zone.radius) {
                         console.log('🔵 Rendering CIRCLE:', {
                             center: zone.centerPoint,
                             radius: zone.radius
@@ -186,7 +206,7 @@ const ZoneOverviewMap = ({ zones = [], mapCenter = { lat: 40.7128, lng: -74.0060
                                 }}
                             />
                         );
-                    } else if (zone.geometryType === 'RECTANGLE' && zone.bounds) {
+                    } else if (effectiveGeometry === 'RECTANGLE' && zone.bounds) {
                         console.log('🔲 Rendering RECTANGLE:', zone.bounds);
 
                         const bounds = {

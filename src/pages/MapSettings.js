@@ -1,4 +1,7 @@
-import { CheckCircleIcon, GlobeAltIcon, KeyIcon, MapIcon, XCircleIcon } from '@heroicons/react/24/outline';
+// Map provider / API key / place-API settings were moved out of here into
+// the Super Admin console — they're platform-wide, not per-company. This
+// page now owns company-scoped Stripe + regional preferences only.
+import { CreditCardIcon as CreditCard } from '@heroicons/react/24/outline';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Button, Card, FormInput, LoadingSpinner } from '../components/ui';
@@ -9,16 +12,11 @@ const MapSettings = () => {
     const [saving, setSaving] = useState(false);
     const [testing, setTesting] = useState(false);
     const [settings, setSettings] = useState({
-        mapProvider: 'GOOGLE_MAPS',
-        googleMapsApiKey: '',
-        placeApiProvider: 'GOOGLE',
         defaultLanguage: 'en',
         defaultCurrency: 'USD',
-        defaultTimezone: 'America/New_York'
+        defaultTimezone: 'America/New_York',
     });
     const [originalSettings, setOriginalSettings] = useState(null);
-    const [apiKeyVisible, setApiKeyVisible] = useState(false);
-    const [testResult, setTestResult] = useState(null);
     const [stripeSettings, setStripeSettings] = useState({
         enabled: false,
         publicKey: '',
@@ -27,16 +25,6 @@ const MapSettings = () => {
     });
     const [savingStripe, setSavingStripe] = useState(false);
     const [removingStripe, setRemovingStripe] = useState(false);
-
-    const MAP_PROVIDERS = [
-        { value: 'GOOGLE_MAPS', label: 'Google Maps', icon: '🗺️' },
-        { value: 'OPEN_STREET_MAP', label: 'OpenStreetMap', icon: '🌍' }
-    ];
-
-    const PLACE_API_PROVIDERS = [
-        { value: 'GOOGLE', label: 'Google Places API' },
-        { value: 'MAPBOX', label: 'Mapbox Geocoding' }
-    ];
 
     const COMMON_LANGUAGES = [
         { value: 'en', label: 'English' },
@@ -85,12 +73,9 @@ const MapSettings = () => {
             const loadedSettings = response.settings || {};
 
             const settingsData = {
-                mapProvider: loadedSettings.mapProvider || 'GOOGLE_MAPS',
-                googleMapsApiKey: '', // Don't load API key for security
-                placeApiProvider: loadedSettings.placeApiProvider || 'GOOGLE',
                 defaultLanguage: loadedSettings.defaultLanguage || 'en',
                 defaultCurrency: loadedSettings.defaultCurrency || 'USD',
-                defaultTimezone: loadedSettings.defaultTimezone || 'America/New_York'
+                defaultTimezone: loadedSettings.defaultTimezone || 'America/New_York',
             };
 
             setSettings(settingsData);
@@ -127,26 +112,13 @@ const MapSettings = () => {
     const handleSave = async () => {
         try {
             setSaving(true);
-
-            // Prepare data to send
-            const dataToSend = {
-                mapProvider: settings.mapProvider,
-                placeApiProvider: settings.placeApiProvider,
+            await mapSettingsAPI.updateSettings({
                 defaultLanguage: settings.defaultLanguage,
                 defaultCurrency: settings.defaultCurrency,
-                defaultTimezone: settings.defaultTimezone
-            };
-
-            // Only include API key if it was changed
-            if (settings.googleMapsApiKey && settings.googleMapsApiKey.trim() !== '') {
-                dataToSend.googleMapsApiKey = settings.googleMapsApiKey;
-            }
-
-            await mapSettingsAPI.updateSettings(dataToSend);
-            toast.success('Map settings saved successfully');
-            setOriginalSettings({ ...settings, googleMapsApiKey: '' }); // Clear API key after save
-            setSettings(prev => ({ ...prev, googleMapsApiKey: '' }));
-            setApiKeyVisible(false);
+                defaultTimezone: settings.defaultTimezone,
+            });
+            toast.success('Regional settings saved');
+            setOriginalSettings({ ...settings });
         } catch (error) {
             console.error('Error saving settings:', error);
             toast.error(error.response?.data?.message || 'Failed to save settings');
@@ -205,62 +177,12 @@ const MapSettings = () => {
         }
     };
 
-    const handleTestApiKey = async () => {
-        if (!settings.googleMapsApiKey || settings.googleMapsApiKey.trim() === '') {
-            toast.error('Please enter an API key to test');
-            return;
-        }
-
-        try {
-            setTesting(true);
-            setTestResult(null);
-
-            const response = await mapSettingsAPI.testApiKey(settings.googleMapsApiKey);
-
-            if (response.valid) {
-                setTestResult({ success: true, message: 'API key is valid!' });
-                toast.success('API key is valid');
-            } else {
-                setTestResult({ success: false, message: response.error || 'API key is invalid' });
-                toast.error('API key is invalid');
-            }
-        } catch (error) {
-            console.error('Error testing API key:', error);
-            const errorMessage = error.response?.data?.message || 'Failed to test API key';
-            setTestResult({ success: false, message: errorMessage });
-            toast.error(errorMessage);
-        } finally {
-            setTesting(false);
-        }
-    };
-
-    const handleToggleProvider = async (provider) => {
-        if (provider === settings.mapProvider) return;
-
-        if (provider === 'GOOGLE_MAPS' && !settings.googleMapsApiKey) {
-            toast.error('Please add Google Maps API key first');
-            return;
-        }
-
-        try {
-            await mapSettingsAPI.toggleProvider(provider);
-            setSettings(prev => ({ ...prev, mapProvider: provider }));
-            toast.success(`Switched to ${provider === 'GOOGLE_MAPS' ? 'Google Maps' : 'OpenStreetMap'}`);
-        } catch (error) {
-            console.error('Error toggling provider:', error);
-            toast.error('Failed to switch map provider');
-        }
-    };
-
     const hasChanges = () => {
         if (!originalSettings) return false;
         return (
-            settings.mapProvider !== originalSettings.mapProvider ||
-            settings.placeApiProvider !== originalSettings.placeApiProvider ||
             settings.defaultLanguage !== originalSettings.defaultLanguage ||
             settings.defaultCurrency !== originalSettings.defaultCurrency ||
-            settings.defaultTimezone !== originalSettings.defaultTimezone ||
-            (settings.googleMapsApiKey && settings.googleMapsApiKey.trim() !== '')
+            settings.defaultTimezone !== originalSettings.defaultTimezone
         );
     };
 
@@ -281,12 +203,13 @@ const MapSettings = () => {
                     <div className="py-6">
                         <div className="flex items-center justify-between">
                             <div>
-                                <h1 className="text-3xl font-bold text-gray-900">Map Settings</h1>
+                                <h1 className="text-3xl font-bold text-gray-900">Payments & Regional Settings</h1>
                                 <p className="mt-2 text-gray-600">
-                                    Configure map provider, API keys, and regional defaults
+                                    Stripe credentials and regional defaults for this company.
+                                    Map provider and API keys are now managed by the Super Admin.
                                 </p>
                             </div>
-                            <MapIcon className="w-12 h-12 text-blue-600" />
+                            <CreditCard className="w-12 h-12 text-blue-600" />
                         </div>
                     </div>
                 </div>
@@ -295,155 +218,6 @@ const MapSettings = () => {
             {/* Main Content */}
             <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
                 <div className="space-y-6">
-                    {/* Map Provider Selection */}
-                    <Card>
-                        <div className="p-6">
-                            <h2 className="text-xl font-bold text-gray-900 mb-4 flex items-center">
-                                <GlobeAltIcon className="w-6 h-6 mr-2 text-blue-600" />
-                                Map Provider
-                            </h2>
-                            <p className="text-sm text-gray-600 mb-4">
-                                Choose which map service to use for displaying zones and routes
-                            </p>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                {MAP_PROVIDERS.map((provider) => (
-                                    <button
-                                        key={provider.value}
-                                        onClick={() => handleToggleProvider(provider.value)}
-                                        className={`p-6 border-2 rounded-lg transition-all ${settings.mapProvider === provider.value
-                                                ? 'border-blue-500 bg-blue-50'
-                                                : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
-                                            }`}
-                                    >
-                                        <div className="flex items-center space-x-3">
-                                            <span className="text-4xl">{provider.icon}</span>
-                                            <div className="text-left flex-1">
-                                                <div className="font-semibold text-gray-900">{provider.label}</div>
-                                                <div className="text-sm text-gray-500">
-                                                    {provider.value === 'GOOGLE_MAPS'
-                                                        ? 'Requires API key'
-                                                        : 'Free, no API key needed'}
-                                                </div>
-                                            </div>
-                                            {settings.mapProvider === provider.value && (
-                                                <CheckCircleIcon className="w-8 h-8 text-blue-600" />
-                                            )}
-                                        </div>
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-                    </Card>
-
-                    {/* Google Maps API Key */}
-                    {settings.mapProvider === 'GOOGLE_MAPS' && (
-                        <Card>
-                            <div className="p-6">
-                                <h2 className="text-xl font-bold text-gray-900 mb-4 flex items-center">
-                                    <KeyIcon className="w-6 h-6 mr-2 text-blue-600" />
-                                    Google Maps API Key
-                                </h2>
-                                <p className="text-sm text-gray-600 mb-4">
-                                    Enter your Google Maps API key. This is required for Google Maps to work.
-                                    <a
-                                        href="https://developers.google.com/maps/documentation/javascript/get-api-key"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="ml-1 text-blue-600 hover:text-blue-800 underline"
-                                    >
-                                        Get an API key
-                                    </a>
-                                </p>
-
-                                <div className="space-y-4">
-                                    <div className="flex space-x-3">
-                                        <div className="flex-1">
-                                            <FormInput
-                                                type={apiKeyVisible ? 'text' : 'password'}
-                                                value={settings.googleMapsApiKey}
-                                                onChange={(e) => setSettings(prev => ({
-                                                    ...prev,
-                                                    googleMapsApiKey: e.target.value
-                                                }))}
-                                                placeholder="Enter your Google Maps API key"
-                                                className="font-mono"
-                                            />
-                                        </div>
-                                        <Button
-                                            onClick={() => setApiKeyVisible(!apiKeyVisible)}
-                                            variant="outline"
-                                        >
-                                            {apiKeyVisible ? 'Hide' : 'Show'}
-                                        </Button>
-                                        <Button
-                                            onClick={handleTestApiKey}
-                                            disabled={!settings.googleMapsApiKey || testing}
-                                            className="bg-green-600 hover:bg-green-700"
-                                        >
-                                            {testing ? (
-                                                <>
-                                                    <LoadingSpinner size="sm" className="mr-2" />
-                                                    Testing...
-                                                </>
-                                            ) : (
-                                                'Test Key'
-                                            )}
-                                        </Button>
-                                    </div>
-
-                                    {testResult && (
-                                        <div className={`flex items-center p-4 rounded-lg ${testResult.success
-                                                ? 'bg-green-50 border border-green-200'
-                                                : 'bg-red-50 border border-red-200'
-                                            }`}>
-                                            {testResult.success ? (
-                                                <CheckCircleIcon className="w-5 h-5 text-green-600 mr-2" />
-                                            ) : (
-                                                <XCircleIcon className="w-5 h-5 text-red-600 mr-2" />
-                                            )}
-                                            <span className={testResult.success ? 'text-green-800' : 'text-red-800'}>
-                                                {testResult.message}
-                                            </span>
-                                        </div>
-                                    )}
-
-                                    <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-                                        <p className="text-sm text-yellow-800">
-                                            <strong>Security Note:</strong> Your API key is encrypted and stored securely.
-                                            For production use, make sure to restrict your API key in the Google Cloud Console.
-                                        </p>
-                                    </div>
-                                </div>
-                            </div>
-                        </Card>
-                    )}
-
-                    {/* Place API Provider */}
-                    <Card>
-                        <div className="p-6">
-                            <h2 className="text-xl font-bold text-gray-900 mb-4">Place API Provider</h2>
-                            <p className="text-sm text-gray-600 mb-4">
-                                Select the service for geocoding and place searches
-                            </p>
-
-                            <select
-                                value={settings.placeApiProvider}
-                                onChange={(e) => setSettings(prev => ({
-                                    ...prev,
-                                    placeApiProvider: e.target.value
-                                }))}
-                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                            >
-                                {PLACE_API_PROVIDERS.map((provider) => (
-                                    <option key={provider.value} value={provider.value}>
-                                        {provider.label}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    </Card>
-
                     {/* Stripe Payments */}
                     <Card>
                         <div className="p-6 space-y-4">

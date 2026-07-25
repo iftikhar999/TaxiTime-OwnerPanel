@@ -18,6 +18,7 @@ import GoogleMapDrawing from '../components/ZoneManagement/GoogleMapDrawing';
 import ZoneCard from '../components/ZoneManagement/ZoneCard';
 import ZoneOverviewMap from '../components/ZoneManagement/ZoneOverviewMap';
 import ZoneTariffManager from '../components/ZoneManagement/ZoneTariffManager';
+import ZoneTariffManageView from '../components/ZoneManagement/ZoneTariffManageView';
 import ZoneTemplates from '../components/ZoneManagement/ZoneTemplates';
 
 const Zones = () => {
@@ -43,6 +44,81 @@ const Zones = () => {
     // Tariff management state
     const [showTariffManager, setShowTariffManager] = useState(false);
     const [selectedZoneForTariffs, setSelectedZoneForTariffs] = useState(null);
+
+    // Bulk-select state for multi-zone delete. `selectedZoneIds` is the
+    // set of currently-ticked zones; the action bar appears whenever it's
+    // non-empty. We keep it as a Set for O(1) toggle and pass `.has()`
+    // down to ZoneCard so the card knows whether it's selected.
+    const [selectedZoneIds, setSelectedZoneIds] = useState(() => new Set());
+    const [bulkDeleting, setBulkDeleting] = useState(false);
+    const toggleZoneSelected = (zoneId) => {
+        setSelectedZoneIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(zoneId)) next.delete(zoneId);
+            else next.add(zoneId);
+            return next;
+        });
+    };
+    const selectAllZones = () => setSelectedZoneIds(new Set(zones.map((z) => z.id)));
+    const clearZoneSelection = () => setSelectedZoneIds(new Set());
+    // Tariff bulk-select state — same shape/pattern as zones above so
+    // the Manage view can offer multi-delete for tariffs in one click.
+    const [selectedTariffIds, setSelectedTariffIds] = useState(() => new Set());
+    const [bulkDeletingTariffs, setBulkDeletingTariffs] = useState(false);
+    const toggleTariffSelected = (tariffId) => {
+        setSelectedTariffIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(tariffId)) next.delete(tariffId);
+            else next.add(tariffId);
+            return next;
+        });
+    };
+    const selectAllTariffs = () => setSelectedTariffIds(new Set(tariffs.map((t) => t.id)));
+    const clearTariffSelection = () => setSelectedTariffIds(new Set());
+    const handleBulkDeleteTariffs = async () => {
+        const ids = Array.from(selectedTariffIds);
+        if (ids.length === 0) return;
+        if (!window.confirm(`Delete ${ids.length} tariff${ids.length === 1 ? '' : 's'}? They'll be detached from every zone they're attached to.`)) return;
+        setBulkDeletingTariffs(true);
+        const failed = [];
+        for (const id of ids) {
+            try { await tariffsAPI.deleteTariff(id); }
+            catch (err) { console.error('bulk delete tariff failed:', id, err); failed.push(id); }
+        }
+        setBulkDeletingTariffs(false);
+        clearTariffSelection();
+        await loadData({ showLoading: false });
+        if (failed.length === 0) toast.success(`Deleted ${ids.length} tariff${ids.length === 1 ? '' : 's'}`);
+        else toast.error(`Deleted ${ids.length - failed.length} of ${ids.length}; ${failed.length} failed`);
+    };
+
+    const handleBulkDeleteZones = async () => {
+        const ids = Array.from(selectedZoneIds);
+        if (ids.length === 0) return;
+        if (!window.confirm(`Delete ${ids.length} zone${ids.length === 1 ? '' : 's'}? Their pricing rules will be removed too.`)) return;
+        setBulkDeleting(true);
+        const failed = [];
+        // Delete sequentially so we don't hammer the backend / hit
+        // rate-limit middleware. Each successful delete is reflected
+        // immediately in local state so the UI shows progress.
+        for (const id of ids) {
+            try {
+                await zonesAPI.deleteZone(id);
+                setZones((prev) => prev.filter((z) => z.id !== id));
+                setTariffs((prev) => prev.filter((t) => t.zoneId !== id));
+            } catch (err) {
+                console.error('Bulk delete zone failed:', id, err);
+                failed.push(id);
+            }
+        }
+        setBulkDeleting(false);
+        clearZoneSelection();
+        if (failed.length === 0) {
+            toast.success(`Deleted ${ids.length} zone${ids.length === 1 ? '' : 's'}`);
+        } else {
+            toast.error(`Deleted ${ids.length - failed.length} of ${ids.length}; ${failed.length} failed`);
+        }
+    };
 
     // Map center - default to NYC (Google Maps format: {lat, lng})
     const [mapCenter, setMapCenter] = useState({ lat: 40.7128, lng: -74.0060 });
@@ -254,6 +330,60 @@ const Zones = () => {
         await loadData({ showLoading: false });
     };
 
+    // ── Inline tariff management for the unified Manage view ──
+    // Each handler is a thin wrapper around the existing zonesAPI /
+    // tariffsAPI. We reload the zones list (silent) after every change
+    // so attached-tariff counts and the inline list stay in sync.
+    const handleUnlinkTariffFromZone = async (zoneId, tariffId) => {
+        try {
+            await zonesAPI.unlinkTariff(zoneId, tariffId);
+            toast.success('Tariff detached from zone');
+            await loadData({ showLoading: false });
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Failed to detach tariff');
+        }
+    };
+    const handleAttachTariffsToZone = async (zoneId, tariffIds) => {
+        try {
+            await zonesAPI.linkTariffs(zoneId, tariffIds);
+            toast.success(`Attached ${tariffIds.length} tariff${tariffIds.length === 1 ? '' : 's'}`);
+            await loadData({ showLoading: false });
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Failed to attach tariff');
+        }
+    };
+    const handleSetDefaultTariff = async (zoneId, tariffId) => {
+        try {
+            await zonesAPI.setDefaultTariff(zoneId, tariffId);
+            toast.success('Default tariff set');
+            await loadData({ showLoading: false });
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Failed to set default');
+        }
+    };
+    const handleToggleTariffActive = async (tariff) => {
+        try {
+            await tariffsAPI.toggleTariff(tariff.id);
+            toast.success(`Tariff ${tariff.isActive === false ? 'activated' : 'deactivated'}`);
+            await loadData({ showLoading: false });
+        } catch (err) {
+            toast.error(err?.response?.data?.message || 'Failed to toggle tariff');
+        }
+    };
+    const handleEditTariffInline = (tariff) => {
+        // Reuse the existing pricing wizard — it already supports edit
+        // mode when a tariff is passed in the options bag.
+        handleCreatePricing({ editTariff: tariff });
+    };
+    const handleCreateTariffForZone = (zone) => {
+        // Open the wizard pre-filled to "create" mode and remember which
+        // zone the new tariff should auto-link to. The wizard's
+        // onComplete handler in handleZoneCreated/Edited reads the
+        // selectedZoneForPricing context.
+        setSelectedZoneForPricing(zone);
+        handleCreatePricing({ zoneId: zone.id });
+    };
+
     // const handleSelectZone = (zone) => {
     //     setSelectedZone(zone);
     //     // Could show zone details or highlight on map
@@ -266,6 +396,12 @@ const Zones = () => {
             name: 'Overview',
             icon: Squares2X2Icon,
             description: 'Zones & Pricing Dashboard'
+        },
+        {
+            id: 'manage',
+            name: 'Manage',
+            icon: WrenchScrewdriverIcon,
+            description: 'Zones + tariffs in one place'
         },
         {
             id: 'zones',
@@ -495,19 +631,84 @@ const Zones = () => {
                     </div>
                 )}
 
+                {/* Unified Manage view — zones + their tariffs in one
+                    expandable table. Built specifically so an owner can
+                    edit pricing, attach/detach tariffs, toggle active
+                    flags and delete zones from a single screen. */}
+                {activeView === 'manage' && (
+                    <ZoneTariffManageView
+                        zones={zones}
+                        tariffs={tariffs}
+                        selectedZoneIds={selectedZoneIds}
+                        onToggleZoneSelected={toggleZoneSelected}
+                        onSelectAllZones={selectAllZones}
+                        onClearZoneSelection={clearZoneSelection}
+                        onBulkDeleteZones={handleBulkDeleteZones}
+                        bulkDeleting={bulkDeleting}
+                        onEditZone={handleEditZone}
+                        onDeleteZone={handleZoneDeleted}
+                        onToggleZoneStatus={handleToggleZoneStatus}
+                        onCreateTariffForZone={handleCreateTariffForZone}
+                        onEditTariff={handleEditTariffInline}
+                        onUnlinkTariff={handleUnlinkTariffFromZone}
+                        onToggleTariff={handleToggleTariffActive}
+                        onSetDefaultTariff={handleSetDefaultTariff}
+                        onAttachExistingTariffs={handleAttachTariffsToZone}
+                        selectedTariffIds={selectedTariffIds}
+                        onToggleTariffSelected={toggleTariffSelected}
+                        onSelectAllTariffs={selectAllTariffs}
+                        onClearTariffSelection={clearTariffSelection}
+                        onBulkDeleteTariffs={handleBulkDeleteTariffs}
+                        bulkDeletingTariffs={bulkDeletingTariffs}
+                    />
+                )}
+
                 {/* Zone Management View */}
                 {activeView === 'zones' && (
                     <div className="space-y-6">
                         <div className="flex justify-between items-center">
                             <h2 className="text-xl font-semibold text-gray-900">Zone Management</h2>
-                            <Button
-                                onClick={() => setShowZoneTemplates(true)}
-                                className="bg-blue-600 hover:bg-blue-700"
-                            >
-                                <PlusIcon className="w-5 h-5 mr-2" />
-                                Create New Zone
-                            </Button>
+                            <div className="flex items-center gap-2">
+                                {zones.length > 0 && (
+                                    <Button
+                                        variant="secondary"
+                                        onClick={selectedZoneIds.size === zones.length ? clearZoneSelection : selectAllZones}
+                                    >
+                                        {selectedZoneIds.size === zones.length ? 'Clear selection' : 'Select all'}
+                                    </Button>
+                                )}
+                                <Button
+                                    onClick={() => setShowZoneTemplates(true)}
+                                    className="bg-blue-600 hover:bg-blue-700"
+                                >
+                                    <PlusIcon className="w-5 h-5 mr-2" />
+                                    Create New Zone
+                                </Button>
+                            </div>
                         </div>
+
+                        {/* Bulk-delete action bar — visible only when at least
+                            one zone is ticked. Sticky at top so it stays
+                            visible while scrolling a long zones grid. */}
+                        {selectedZoneIds.size > 0 && (
+                            <div className="sticky top-0 z-10 bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-center justify-between shadow-sm">
+                                <div className="text-sm text-amber-900">
+                                    <strong>{selectedZoneIds.size}</strong> zone{selectedZoneIds.size === 1 ? '' : 's'} selected
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <Button variant="secondary" onClick={clearZoneSelection} disabled={bulkDeleting}>
+                                        Cancel
+                                    </Button>
+                                    <Button
+                                        onClick={handleBulkDeleteZones}
+                                        disabled={bulkDeleting}
+                                        className="bg-red-600 hover:bg-red-700 text-white"
+                                    >
+                                        {bulkDeleting ? 'Deleting…' : `Delete ${selectedZoneIds.size} zone${selectedZoneIds.size === 1 ? '' : 's'}`}
+                                    </Button>
+                                </div>
+                            </div>
+                        )}
 
                         {zones.length === 0 ? (
                             <div className="text-center py-12">
@@ -528,17 +729,38 @@ const Zones = () => {
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                                {zones.map((zone) => (
-                                    <ZoneCard
-                                        key={zone.id}
-                                        zone={zone}
-                                        onEdit={handleEditZone}
-                                        onDelete={handleZoneDeleted}
-                                        onViewPricing={handleViewZonePricing}
-                                        onManageTariffs={handleManageTariffs}
-                                        onToggleStatus={handleToggleZoneStatus}
-                                    />
-                                ))}
+                                {zones.map((zone) => {
+                                    const isSelected = selectedZoneIds.has(zone.id);
+                                    return (
+                                        <div
+                                            key={zone.id}
+                                            className={`relative ${isSelected ? 'ring-2 ring-blue-500 rounded-lg' : ''}`}
+                                        >
+                                            {/* Bulk-select tick — sits in the top-left
+                                                corner over the card. Clicking it doesn't
+                                                trigger the card's own actions. */}
+                                            <label
+                                                className="absolute top-2 left-2 z-10 bg-white rounded shadow border border-gray-200 p-1.5 cursor-pointer hover:bg-blue-50"
+                                                onClick={(e) => e.stopPropagation()}
+                                            >
+                                                <input
+                                                    type="checkbox"
+                                                    checked={isSelected}
+                                                    onChange={() => toggleZoneSelected(zone.id)}
+                                                    className="h-4 w-4 text-blue-600 rounded"
+                                                />
+                                            </label>
+                                            <ZoneCard
+                                                zone={zone}
+                                                onEdit={handleEditZone}
+                                                onDelete={handleZoneDeleted}
+                                                onViewPricing={handleViewZonePricing}
+                                                onManageTariffs={handleManageTariffs}
+                                                onToggleStatus={handleToggleZoneStatus}
+                                            />
+                                        </div>
+                                    );
+                                })}
                             </div>
                         )}
                     </div>

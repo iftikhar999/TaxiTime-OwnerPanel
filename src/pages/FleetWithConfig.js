@@ -73,10 +73,8 @@ const FleetWithConfig = () => {
     ];
 
     const VEHICLE_STATUSES = [
-        { value: 'AVAILABLE', label: 'Available' },
-        { value: 'BUSY', label: 'Busy' },
-        { value: 'MAINTENANCE', label: 'Maintenance' },
-        { value: 'OFFLINE', label: 'Offline' }
+        { value: 'ASSIGNED', label: 'Assigned' },
+        { value: 'UNASSIGNED', label: 'Unassigned' },
     ];
 
     // Convert dynamic vehicle types to form options

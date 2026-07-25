@@ -1,14 +1,17 @@
 import { CheckIcon, MapPinIcon, XMarkIcon } from '@heroicons/react/24/outline';
 import { Circle, GoogleMap, Polygon, Rectangle, useJsApiLoader } from '@react-google-maps/api';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { fixCoordinateFormat } from '../../debug/zone-debug';
 import { Button } from '../ui';
+import { formatAmount, useCurrency } from '../../utils/currency';
 
 const libraries = ['drawing', 'places'];
 
+// Map fills its container — the modal panel is fixed-height so the map
+// resizes naturally with the viewport rather than being a hard 600 px box.
 const mapContainerStyle = {
     width: '100%',
-    height: '600px'
+    height: '100%',
 };
 
 
@@ -18,7 +21,7 @@ const zoneTypeColors = {
     AIRPORT: '#4ECDC4',
     BUSINESS_DISTRICT: '#45B7D1',
     RESIDENTIAL: '#96CEB4',
-    SUBURB: '#FFEAA7',
+    SUBURB: '#B91C1C',
     COMMERCIAL: '#DFE6E9',
     INDUSTRIAL: '#A29BFE',
     CUSTOM: '#FD79A8'
@@ -32,8 +35,15 @@ const GoogleMapDrawing = ({
     mapCenter,
     onZoneCreated,
     onZoneEdited,
-    onZoneDeleted
+    onZoneDeleted,
+    // Inline tariff picker — the owner can link tariffs while creating or
+    // editing a zone instead of saving and reopening the Manage Tariffs
+    // modal. `allTariffs` is the full library; `initialTariffIds` is the
+    // set already linked on this zone when editing.
+    allTariffs = [],
+    initialTariffIds = [],
 }) => {
+    useCurrency();
     const { isLoaded, loadError } = useJsApiLoader({
         id: 'google-map-script',
         googleMapsApiKey: process.env.REACT_APP_GOOGLE_MAPS_API_KEY || 'AIzaSyBhcA7J8ZefAwlzhuYUNDIf_W3Yzy_16gA',
@@ -41,10 +51,17 @@ const GoogleMapDrawing = ({
     });
 
     const [map, setMap] = useState(null);
-    const [drawingManager, setDrawingManager] = useState(null);
     const [currentShape, setCurrentShape] = useState(null);
     const [center, setCenter] = useState(mapCenter || { lat: 40.7128, lng: -74.0060 });
-    const [drawingOptions, setDrawingOptions] = useState(null);
+    // Manual polygon drawing. Replaces google.maps.drawing.DrawingManager,
+    // which was removed in Maps JS API v3.65 and throws on instantiation
+    // (that was the "Uncaught Error … DrawingManager … no longer available"
+    // crash surfaced by the CRA overlay). While `drawing` is true, each map
+    // click appends a vertex to `drawPoints`; "Finish" converts them into an
+    // editable google.maps.Polygon assigned to `currentShape`, so the save
+    // path below is unchanged.
+    const [drawing, setDrawing] = useState(false);
+    const [drawPoints, setDrawPoints] = useState([]);
 
     // Track if we've loaded the template shape to prevent re-loading
     const templateLoadedRef = useRef(null);
@@ -54,65 +71,33 @@ const GoogleMapDrawing = ({
     const [zoneType, setZoneType] = useState(template?.zoneType || 'CUSTOM');
     const [description, setDescription] = useState(template?.description || '');
     const [icon, setIcon] = useState(template?.icon || '📍');
+    // Inline tariff selection — seeded from the already-linked set when
+    // editing so the owner sees the existing links pre-checked.
+    const [selectedTariffIds, setSelectedTariffIds] = useState(() => new Set(initialTariffIds));
 
-    // Memoize drawing options to prevent infinite re-renders
-    const memoizedDrawingOptions = useMemo(() => {
-        if (!window.google || !window.google.maps || !window.google.maps.drawing) {
-            return {};
-        }
-
-        return {
-            drawingControl: true,
-            drawingControlOptions: {
-                position: window.google.maps.ControlPosition.TOP_CENTER,
-                drawingModes: [
-                    window.google.maps.drawing.OverlayType.CIRCLE,
-                    window.google.maps.drawing.OverlayType.RECTANGLE,
-                    window.google.maps.drawing.OverlayType.POLYGON,
-                ],
-            },
-            circleOptions: {
-                fillColor: '#4F46E5',
-                fillOpacity: 0.2,
-                strokeWeight: 2,
-                strokeColor: '#4F46E5',
-                clickable: true,
-                editable: true,
-                zIndex: 1,
-            },
-            rectangleOptions: {
-                fillColor: '#4F46E5',
-                fillOpacity: 0.2,
-                strokeWeight: 2,
-                strokeColor: '#4F46E5',
-                clickable: true,
-                editable: true,
-                zIndex: 1,
-            },
-            polygonOptions: {
-                fillColor: '#4F46E5',
-                fillOpacity: 0.2,
-                strokeWeight: 2,
-                strokeColor: '#4F46E5',
-                clickable: true,
-                editable: true,
-                zIndex: 1,
-            },
-        };
-    }, [isLoaded]);
-
-    // Initialize drawing options once Google Maps is loaded
+    // `<GoogleMap center=…>` is only honoured on the very first render —
+    // @react-google-maps/api treats the map as uncontrolled after mount.
+    // So when the company-country centre arrives later (async: the owner
+    // panel fetches /owner/company → /world/country-bounds before passing
+    // it down) we not only update local `center` state but also call
+    // `map.setCenter` + a sensible `setZoom`. Skip when editing a template,
+    // since its centering is handled by a dedicated effect above.
     useEffect(() => {
-        if (isLoaded && window.google && Object.keys(memoizedDrawingOptions).length > 0) {
-            setDrawingOptions(memoizedDrawingOptions);
+        if (!mapCenter) return;
+        setCenter(mapCenter);
+        if (map && !template) {
+            try {
+                map.setCenter(mapCenter);
+                // Country-level centre with no drawn shape yet → country
+                // overview zoom. Users can scroll in; they could not scroll
+                // in from the NYC default before, which is why this felt
+                // broken.
+                map.setZoom(6);
+            } catch (err) {
+                console.warn('[GoogleMapDrawing] Could not recenter map:', err?.message);
+            }
         }
-    }, [isLoaded, memoizedDrawingOptions]);
-
-    useEffect(() => {
-        if (mapCenter) {
-            setCenter(mapCenter);
-        }
-    }, [mapCenter]);
+    }, [mapCenter, map, template]);
 
     useEffect(() => {
         if (template) {
@@ -120,11 +105,32 @@ const GoogleMapDrawing = ({
             setZoneType(template.zoneType || 'CUSTOM');
             setDescription(template.description || '');
             setIcon(template.icon || '📍');
+            // Re-seed tariff selection from the freshly-opened template so
+            // the edit form reflects what's currently linked on the server.
+            setSelectedTariffIds(new Set(initialTariffIds));
         } else {
             // Reset template loaded ref when no template
             templateLoadedRef.current = null;
         }
     }, [template]);
+
+    // Reset drawing/shape state whenever the modal closes. The parent keeps
+    // this component mounted and just toggles `isOpen`, so without this a
+    // shape drawn (or loaded for edit) in one session leaks into the next —
+    // e.g. opening "Create Zone" right after editing would show the previous
+    // zone's polygon and the Redraw/Clear controls instead of "Draw Zone".
+    useEffect(() => {
+        if (!isOpen) {
+            setCurrentShape(prev => {
+                if (prev) { try { prev.setMap(null); } catch {} }
+                return null;
+            });
+            setDrawing(false);
+            setDrawPoints([]);
+            // Allow the same template's shape to reload next time it's opened.
+            templateLoadedRef.current = null;
+        }
+    }, [isOpen]);
 
     // Load existing zone shape for editing
     useEffect(() => {
@@ -211,100 +217,61 @@ const GoogleMapDrawing = ({
 
     const onLoad = useCallback((map) => {
         setMap(map);
-
-        // Initialize drawing manager directly after map loads
-        if (window.google && window.google.maps && window.google.maps.drawing) {
-            setTimeout(() => {
-                const drawingManager = new window.google.maps.drawing.DrawingManager({
-                    drawingMode: null,
-                    drawingControl: true,
-                    drawingControlOptions: {
-                        position: window.google.maps.ControlPosition.TOP_CENTER,
-                        drawingModes: [
-                            window.google.maps.drawing.OverlayType.CIRCLE,
-                            window.google.maps.drawing.OverlayType.POLYGON,
-                            window.google.maps.drawing.OverlayType.RECTANGLE,
-                        ],
-                    },
-                    circleOptions: {
-                        fillColor: '#4F46E5',
-                        fillOpacity: 0.2,
-                        strokeWeight: 2,
-                        strokeColor: '#4F46E5',
-                        clickable: true,
-                        editable: true,
-                        zIndex: 1,
-                    },
-                    polygonOptions: {
-                        fillColor: '#4F46E5',
-                        fillOpacity: 0.2,
-                        strokeWeight: 2,
-                        strokeColor: '#4F46E5',
-                        clickable: true,
-                        editable: true,
-                        zIndex: 1,
-                    },
-                    rectangleOptions: {
-                        fillColor: '#4F46E5',
-                        fillOpacity: 0.2,
-                        strokeWeight: 2,
-                        strokeColor: '#4F46E5',
-                        clickable: true,
-                        editable: true,
-                        zIndex: 1,
-                    },
-                });
-
-                drawingManager.setMap(map);
-                setDrawingManager(drawingManager);
-
-                // Add listeners for completed shapes
-                window.google.maps.event.addListener(drawingManager, 'circlecomplete', (shape) => {
-                    onShapeComplete(shape);
-                });
-
-                window.google.maps.event.addListener(drawingManager, 'polygoncomplete', (shape) => {
-                    onShapeComplete(shape);
-                });
-
-                window.google.maps.event.addListener(drawingManager, 'rectanglecomplete', (shape) => {
-                    onShapeComplete(shape);
-                });
-
-            }, 500); // Give some time for the map to fully initialize
-        }
-    }, []); // We'll define onShapeComplete before this callback
+    }, []);
 
     const onUnmount = useCallback(() => {
         setMap(null);
     }, []);
 
-    const onDrawingManagerLoad = useCallback((drawingManager) => {
-        setDrawingManager(drawingManager);
+    // Manual drawing controls ---------------------------------------------
+    // Each map click while `drawing` is true appends a vertex. We keep the
+    // in-progress path in `drawPoints` and render it as a live preview
+    // <Polygon>; committing turns it into an editable native polygon.
+    const startDrawing = useCallback(() => {
+        // Clear any shape already on the map so we start fresh.
+        setCurrentShape(prev => {
+            if (prev) { try { prev.setMap(null); } catch {} }
+            return null;
+        });
+        setDrawPoints([]);
+        setDrawing(true);
     }, []);
 
-    const onShapeComplete = useCallback((shape) => {
-        // Use functional update to avoid dependency on currentShape
-        setCurrentShape(prevShape => {
-            // Remove previous shape if exists
-            if (prevShape) {
-                prevShape.setMap(null);
-            }
+    const cancelDrawing = useCallback(() => {
+        setDrawing(false);
+        setDrawPoints([]);
+    }, []);
+
+    const undoPoint = useCallback(() => {
+        setDrawPoints(prev => prev.slice(0, -1));
+    }, []);
+
+    const handleMapClick = useCallback((e) => {
+        if (!drawing || !e || !e.latLng) return;
+        const pt = { lat: e.latLng.lat(), lng: e.latLng.lng() };
+        setDrawPoints(prev => [...prev, pt]);
+    }, [drawing]);
+
+    const finishDrawing = useCallback(() => {
+        if (drawPoints.length < 3 || !map || !window.google) return;
+        const color = zoneTypeColors[zoneType] || '#4F46E5';
+        const shape = new window.google.maps.Polygon({
+            paths: drawPoints.map(p => new window.google.maps.LatLng(p.lat, p.lng)),
+            fillColor: color,
+            fillOpacity: 0.2,
+            strokeColor: color,
+            strokeWeight: 2,
+            editable: true,
+            draggable: true,
+            map,
+        });
+        setCurrentShape(prev => {
+            if (prev) { try { prev.setMap(null); } catch {} }
             return shape;
         });
-
-        // Apply zone color
-        const color = zoneTypeColors[zoneType] || '#4F46E5';
-        shape.setOptions({
-            fillColor: color,
-            strokeColor: color,
-        });
-
-        // Stop drawing mode after shape is complete
-        if (drawingManager) {
-            drawingManager.setDrawingMode(null);
-        }
-    }, [drawingManager, zoneType]);
+        setDrawing(false);
+        setDrawPoints([]);
+    }, [drawPoints, map, zoneType]);
 
     const handleSaveZone = () => {
         if (!currentShape) {
@@ -383,6 +350,10 @@ const GoogleMapDrawing = ({
             };
         }
 
+        // Forward the inline tariff selection. The parent splits this out
+        // of the createZone payload and calls linkTariffs on our behalf.
+        zoneData.tariffIds = Array.from(selectedTariffIds);
+
         // Call the appropriate callback based on whether we're editing or creating
         if (template && onZoneEdited) {
             // Include the zone ID for editing
@@ -398,6 +369,8 @@ const GoogleMapDrawing = ({
             currentShape.setMap(null);
             setCurrentShape(null);
         }
+        setDrawing(false);
+        setDrawPoints([]);
     };
 
     const handleUseCurrentLocation = () => {
@@ -444,30 +417,34 @@ const GoogleMapDrawing = ({
                 {/* Background overlay */}
                 <div className="fixed inset-0 transition-opacity bg-gray-500 bg-opacity-75" onClick={onClose}></div>
 
-                {/* Modal panel */}
-                <div className="relative inline-block w-full max-w-6xl overflow-hidden text-left align-middle transition-all transform bg-white shadow-xl rounded-2xl">
+                {/* Modal panel — wider, fixed-height layout. The map fills
+                    the viewport; the form panel scrolls; the action bar
+                    stays pinned to the bottom so Save is always reachable. */}
+                <div className="relative inline-block w-full max-w-7xl h-[92vh] text-left align-middle transition-all transform bg-white shadow-xl rounded-2xl flex flex-col overflow-hidden">
                     {/* Header */}
-                    <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50">
+                    <div className="flex items-center justify-between px-6 py-3 border-b border-gray-200 bg-gradient-to-r from-blue-50 to-indigo-50">
                         <div>
-                            <h3 className="text-2xl font-bold text-gray-900">
+                            <h3 className="text-xl font-bold text-gray-900">
                                 {template ? `Edit ${template.zoneName}` : 'Create Service Zone'}
                             </h3>
-                            <p className="mt-1 text-sm text-gray-600">
-                                {template ? 'Modify your zone boundaries and details' : 'Draw your zone on the map and configure details'}
+                            <p className="mt-0.5 text-xs text-gray-600">
+                                {template ? 'Update boundaries, details, and tariff links.' : 'Draw a polygon on the map, fill in the details on the left, and save.'}
                             </p>
                         </div>
                         <button
                             onClick={onClose}
-                            className="text-gray-400 hover:text-gray-600 transition-colors"
+                            className="text-gray-400 hover:text-gray-600 transition-colors p-1 rounded-md hover:bg-white/60"
                         >
-                            <XMarkIcon className="w-6 h-6" />
+                            <XMarkIcon className="w-5 h-5" />
                         </button>
                     </div>
 
                     {/* Content */}
-                    <div className="flex flex-col lg:flex-row">
-                        {/* Left Panel - Form */}
-                        <div className="w-full lg:w-80 p-6 border-r border-gray-200 bg-gray-50">
+                    <div className="flex flex-col lg:flex-row flex-1 min-h-0">
+                        {/* Left Panel - Form — scrolls independently of the
+                            map so a long tariff list never pushes Save off
+                            screen. */}
+                        <div className="w-full lg:w-96 p-5 border-r border-gray-200 bg-gray-50 overflow-y-auto">
                             <div className="space-y-4">
                                 {/* Zone Name */}
                                 <div>
@@ -551,39 +528,155 @@ const GoogleMapDrawing = ({
                                     Use My Location
                                 </Button>
 
-                                {/* Clear Shape */}
-                                {currentShape && (
+                                {/* Inline Tariff Selection — lets the owner
+                                    link tariffs during create/edit instead of
+                                    reopening the Manage Tariffs modal after
+                                    save. Only rendered when there's at least
+                                    one tariff in the library. */}
+                                {allTariffs && allTariffs.length > 0 && (
+                                    <div>
+                                        <div className="flex items-center justify-between mb-2">
+                                            <label className="block text-sm font-medium text-gray-700">
+                                                Link Tariffs ({selectedTariffIds.size}/{allTariffs.length})
+                                            </label>
+                                            <div className="flex items-center gap-3 text-xs">
+                                                <button
+                                                    type="button"
+                                                    className="text-blue-600 hover:text-blue-800 font-medium"
+                                                    onClick={() =>
+                                                        setSelectedTariffIds(new Set(allTariffs.map(t => t.id)))
+                                                    }
+                                                >
+                                                    Select all
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="text-gray-500 hover:text-gray-700"
+                                                    onClick={() => setSelectedTariffIds(new Set())}
+                                                >
+                                                    Clear
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="max-h-44 overflow-y-auto border border-gray-200 rounded-lg divide-y divide-gray-100">
+                                            {allTariffs.map((tariff) => {
+                                                const checked = selectedTariffIds.has(tariff.id);
+                                                return (
+                                                    <label
+                                                        key={tariff.id}
+                                                        className={`flex items-start gap-2 px-3 py-2 cursor-pointer transition-colors ${
+                                                            checked ? 'bg-blue-50' : 'hover:bg-gray-50'
+                                                        }`}
+                                                    >
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => {
+                                                                setSelectedTariffIds(prev => {
+                                                                    const next = new Set(prev);
+                                                                    if (next.has(tariff.id)) next.delete(tariff.id);
+                                                                    else next.add(tariff.id);
+                                                                    return next;
+                                                                });
+                                                            }}
+                                                            className="mt-1 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                        />
+                                                        <div className="flex-1 min-w-0">
+                                                            <div className="text-sm font-medium text-gray-900 truncate">
+                                                                {tariff.name}
+                                                            </div>
+                                                            <div className="text-xs text-gray-500">
+                                                                Base: {formatAmount(tariff.baseFare)} • Per km: {formatAmount(tariff.perKmRate)}
+                                                            </div>
+                                                        </div>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                        <p className="mt-1 text-xs text-gray-500">
+                                            Tariffs linked here take effect as soon as the zone is saved.
+                                        </p>
+                                    </div>
+                                )}
+
+                                {/* Drawing controls — replaces the removed
+                                    Google DrawingManager toolbar. Three states:
+                                    idle → Draw Zone; drawing → Finish/Undo/Cancel;
+                                    shape present → Redraw/Clear. */}
+                                {!drawing && !currentShape && (
                                     <Button
-                                        onClick={handleClearShape}
-                                        variant="outline"
-                                        className="w-full text-red-600 border-red-300 hover:bg-red-50"
+                                        onClick={startDrawing}
+                                        className="w-full bg-blue-600 hover:bg-blue-700"
                                     >
-                                        Clear Drawing
+                                        ✏️ Draw Zone
                                     </Button>
                                 )}
 
-                                {/* Instructions */}
-                                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                                    <p className="text-sm text-blue-800 font-medium mb-1">
-                                        📝 How to Draw:
-                                    </p>
-                                    <ul className="text-xs text-blue-700 space-y-1 list-disc list-inside">
-                                        <li>Click drawing tools above map</li>
-                                        <li>Draw your zone area</li>
-                                        <li>Edit by dragging points</li>
-                                        <li>Save when ready</li>
-                                    </ul>
+                                {drawing && (
+                                    <div className="space-y-2">
+                                        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                                            <span className="font-semibold">Drawing:</span> click each corner of your zone on the map. {drawPoints.length} point{drawPoints.length === 1 ? '' : 's'} added{drawPoints.length < 3 ? ` — need at least ${3 - drawPoints.length} more` : ''}.
+                                        </div>
+                                        <Button
+                                            onClick={finishDrawing}
+                                            disabled={drawPoints.length < 3}
+                                            className="w-full bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                            ✓ Finish ({drawPoints.length})
+                                        </Button>
+                                        <div className="flex gap-2">
+                                            <Button
+                                                onClick={undoPoint}
+                                                variant="outline"
+                                                disabled={drawPoints.length === 0}
+                                                className="flex-1"
+                                            >
+                                                Undo point
+                                            </Button>
+                                            <Button
+                                                onClick={cancelDrawing}
+                                                variant="outline"
+                                                className="flex-1 text-red-600 border-red-300 hover:bg-red-50"
+                                            >
+                                                Cancel
+                                            </Button>
+                                        </div>
+                                    </div>
+                                )}
+
+                                {!drawing && currentShape && (
+                                    <div className="flex gap-2">
+                                        <Button
+                                            onClick={startDrawing}
+                                            variant="outline"
+                                            className="flex-1"
+                                        >
+                                            Redraw
+                                        </Button>
+                                        <Button
+                                            onClick={handleClearShape}
+                                            variant="outline"
+                                            className="flex-1 text-red-600 border-red-300 hover:bg-red-50"
+                                        >
+                                            Clear
+                                        </Button>
+                                    </div>
+                                )}
+
+                                {/* Tip card — reflects the click-to-draw flow. */}
+                                <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-xs text-blue-800">
+                                    <span className="font-semibold">Tip:</span> hit <span className="font-medium">Draw Zone</span>, then click each corner on the map. After Finish you can drag the points to fine-tune. Overlaps with other zones are auto-trimmed when you save.
                                 </div>
                             </div>
                         </div>
 
                         {/* Right Panel - Map */}
-                        <div className="flex-1">
+                        <div className="flex-1 relative min-h-[420px]">
                             {!isLoaded ? (
-                                <div className="flex items-center justify-center h-96">
+                                <div className="absolute inset-0 flex items-center justify-center">
                                     <div className="text-center">
                                         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-                                        <p className="text-gray-600">Loading Google Maps...</p>
+                                        <p className="text-gray-600">Loading Google Maps…</p>
                                     </div>
                                 </div>
                             ) : (
@@ -593,13 +686,31 @@ const GoogleMapDrawing = ({
                                     zoom={13}
                                     onLoad={onLoad}
                                     onUnmount={onUnmount}
+                                    onClick={handleMapClick}
                                     options={{
                                         streetViewControl: false,
                                         mapTypeControl: true,
                                         fullscreenControl: false,
+                                        draggableCursor: drawing ? 'crosshair' : undefined,
                                     }}
                                 >
-                                    {/* Drawing Manager is now created directly in onLoad callback */}
+                                    {/* Live preview of the polygon being drawn
+                                        (click-to-add-vertex). Committed shapes
+                                        become an editable native polygon in
+                                        finishDrawing. */}
+                                    {drawing && drawPoints.length > 0 && (
+                                        <Polygon
+                                            paths={drawPoints}
+                                            options={{
+                                                fillColor: zoneTypeColors[zoneType] || '#4F46E5',
+                                                fillOpacity: 0.2,
+                                                strokeColor: zoneTypeColors[zoneType] || '#4F46E5',
+                                                strokeWeight: 2,
+                                                clickable: false,
+                                                zIndex: 5,
+                                            }}
+                                        />
+                                    )}
 
                                     {/* Existing zones (read-only overlay) */}
                                     {fixCoordinateFormat(zones).map((zone) => {
@@ -681,8 +792,10 @@ const GoogleMapDrawing = ({
                                     <CheckIcon className="w-4 h-4 mr-1" />
                                     Zone drawn - Ready to save
                                 </span>
+                            ) : drawing ? (
+                                `Click corners on the map — ${drawPoints.length} point${drawPoints.length === 1 ? '' : 's'} so far`
                             ) : (
-                                'Use the drawing tools to create your zone'
+                                'Click "Draw Zone" to start outlining your zone'
                             )}
                         </div>
                         <div className="flex space-x-3">

@@ -1,3 +1,5 @@
+import { formatAmount, useCurrency } from '../../utils/currency';
+
 const PRICING_TEMPLATES = [
     {
         id: 'standard_city',
@@ -185,6 +187,7 @@ const PRICING_TEMPLATES = [
 ];
 
 const PricingTemplates = ({ onSelectTemplate }) => {
+    useCurrency();
     return (
         <div className="space-y-4">
             <div className="mb-4">
@@ -235,19 +238,19 @@ const PricingTemplates = ({ onSelectTemplate }) => {
                                     <div className="flex justify-between">
                                         <span>Base:</span>
                                         <span className="font-medium">
-                                            ${template.pricing.SEDAN?.baseFare.toFixed(2)}
+                                            {formatAmount(template.pricing.SEDAN?.baseFare)}
                                         </span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span>Per km:</span>
                                         <span className="font-medium">
-                                            ${template.pricing.SEDAN?.perKmRate.toFixed(2)}
+                                            {formatAmount(template.pricing.SEDAN?.perKmRate)}
                                         </span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span>Per min:</span>
                                         <span className="font-medium">
-                                            ${template.pricing.SEDAN?.perMinuteRate.toFixed(2)}
+                                            {formatAmount(template.pricing.SEDAN?.perMinuteRate)}
                                         </span>
                                     </div>
                                     {template.multiplier && (

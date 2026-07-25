@@ -15,11 +15,16 @@ import { useNavigate } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useAuth } from '../contexts/AuthContext';
 import { driversAPI, fleetAPI, ownerAPI } from '../services/api';
+import { formatAmount, useCurrency } from '../utils/currency';
 
 const Dashboard = () => {
     // Hooks
     const navigate = useNavigate();
     const { user } = useAuth();
+    // Force re-render when the global currency code changes — KPIs and
+    // revenue charts both call formatAmount() so they need to refresh
+    // when the company's billing currency resolves.
+    useCurrency();
 
     // State Management
     const [dashboardData, setDashboardData] = React.useState(null);
@@ -211,10 +216,7 @@ const Dashboard = () => {
 
             switch (format) {
                 case 'currency':
-                    return new Intl.NumberFormat('en-US', {
-                        style: 'currency',
-                        currency: 'USD'
-                    }).format(val);
+                    return formatAmount(val);
                 case 'percentage':
                     return `${val.toFixed(1)}%`;
                 case 'time':
@@ -393,9 +395,9 @@ const Dashboard = () => {
                                     dataKey="date"
                                     tickFormatter={(value) => new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                 />
-                                <YAxis tickFormatter={(value) => `$${value}`} />
+                                <YAxis tickFormatter={(value) => formatAmount(value)} />
                                 <Tooltip
-                                    formatter={(value) => [`$${value.toLocaleString()}`, 'Revenue']}
+                                    formatter={(value) => [formatAmount(value), 'Revenue']}
                                     labelFormatter={(value) => new Date(value).toLocaleDateString()}
                                 />
                                 <Line
@@ -534,18 +536,18 @@ const Dashboard = () => {
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <button
-                        onClick={() => navigate('/fleet/add')}
+                        onClick={() => navigate('/fleet')}
                         className="flex items-center justify-center space-x-2 px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
                     >
                         <TruckIcon className="w-5 h-5" />
-                        <span>Add Vehicle</span>
+                        <span>Manage Fleet</span>
                     </button>
                     <button
-                        onClick={() => navigate('/drivers/add')}
+                        onClick={() => navigate('/drivers')}
                         className="flex items-center justify-center space-x-2 px-4 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors"
                     >
                         <UsersIcon className="w-5 h-5" />
-                        <span>Add Driver</span>
+                        <span>Manage Drivers</span>
                     </button>
                     <button
                         onClick={() => navigate('/reports')}
@@ -555,11 +557,11 @@ const Dashboard = () => {
                         <span>View Reports</span>
                     </button>
                     <button
-                        onClick={() => navigate('/company-profile')}
+                        onClick={() => navigate('/company')}
                         className="flex items-center justify-center space-x-2 px-4 py-3 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors"
                     >
                         <InformationCircleIcon className="w-5 h-5" />
-                        <span>Settings</span>
+                        <span>Company Profile</span>
                     </button>
                 </div>
             </div>

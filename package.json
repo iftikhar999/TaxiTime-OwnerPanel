@@ -3,10 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "homepage": "/owner",
-  "proxy": "http://localhost:3000",
+  "proxy": "http://127.0.0.1:3010",
   "dependencies": {
     "@heroicons/react": "^2.0.18",
     "@react-google-maps/api": "^2.20.7",
+    "@turf/area": "^7.3.5",
+    "@turf/boolean-intersects": "^7.3.5",
+    "@turf/buffer": "^7.3.5",
+    "@turf/difference": "^7.3.5",
+    "@turf/helpers": "^7.3.5",
+    "@turf/simplify": "^7.3.5",
     "axios": "^1.6.2",
     "date-fns": "^2.30.0",
     "leaflet": "^1.9.4",
@@ -24,6 +30,7 @@
   },
   "devDependencies": {
     "@tailwindcss/forms": "^0.5.7",
+    "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
@@ -36,7 +43,7 @@
     "build": "react-scripts build",
     "test": "react-scripts test",
     "eject": "react-scripts eject",
-    "dev": "PORT=3004 REACT_APP_API_URL=http://localhost:3000/api react-scripts start"
+    "dev": "PORT=3004 REACT_APP_API_URL=http://127.0.0.1:3010/api react-scripts start"
   },
   "eslintConfig": {
     "extends": [

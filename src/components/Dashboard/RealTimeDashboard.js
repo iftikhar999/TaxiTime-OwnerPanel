@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useWebSocket } from '../../contexts/WebSocketContext';
+import { formatAmount, useCurrency } from '../../utils/currency';
 import './RealTimeDashboard.css';
 
 /**
@@ -9,6 +10,7 @@ import './RealTimeDashboard.css';
  * Shows meter updates, payments, and driver status in real-time
  */
 const RealTimeDashboard = () => {
+    useCurrency();
     const {
         connected,
         onlineDrivers,
@@ -57,7 +59,7 @@ const RealTimeDashboard = () => {
         // Listen for meter stopped events
         const handleMeterStopped = (event) => {
             const data = event.detail;
-            addEvent('Meter Stopped', `Job ${data.jobId} - Final fare: $${data.totalFare.toFixed(2)}`, 'meter-stop');
+            addEvent('Meter Stopped', `Job ${data.jobId} - Final fare: ${formatAmount(data.totalFare)}`, 'meter-stop');
 
             // Mark meter as stopped
             setActiveMeterJobs(prev => ({
@@ -73,7 +75,7 @@ const RealTimeDashboard = () => {
         // Listen for payment collected events
         const handlePaymentCollected = (event) => {
             const data = event.detail;
-            addEvent('Payment Collected', `$${data.amount.toFixed(2)} via ${data.paymentMethod}`, 'payment');
+            addEvent('Payment Collected', `${formatAmount(data.amount)} via ${data.paymentMethod}`, 'payment');
 
             // Remove from active meters
             setActiveMeterJobs(prev => {

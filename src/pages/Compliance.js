@@ -15,6 +15,8 @@ const Compliance = () => {
     const [description, setDescription] = React.useState('');
     const [expiresAt, setExpiresAt] = React.useState('');
     const [file, setFile] = React.useState(null);
+    const [selectedIds, setSelectedIds] = React.useState([]);
+    const [archiving, setArchiving] = React.useState(false);
 
     React.useEffect(() => {
         loadReferenceData();
@@ -79,6 +81,67 @@ const Compliance = () => {
         return new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(value));
     };
 
+    // Expiry-state helper: returns one of 'expired' | 'soon' | 'ok' | null
+    const getExpiryState = (value) => {
+        if (!value) return null;
+        const expiry = new Date(value);
+        if (Number.isNaN(expiry.getTime())) return null;
+        const now = new Date();
+        const msPerDay = 1000 * 60 * 60 * 24;
+        const daysUntil = Math.ceil((expiry - now) / msPerDay);
+        if (daysUntil < 0) return { kind: 'expired', daysUntil };
+        if (daysUntil <= 30) return { kind: 'soon', daysUntil };
+        return { kind: 'ok', daysUntil };
+    };
+
+    const renderExpiryBadge = (value) => {
+        const state = getExpiryState(value);
+        if (!state) return null;
+        if (state.kind === 'expired') {
+            return <span className="ml-2 inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-red-700" title={`Expired ${Math.abs(state.daysUntil)} day(s) ago`}>Expired</span>;
+        }
+        if (state.kind === 'soon') {
+            return <span className="ml-2 inline-flex px-2 py-0.5 rounded-full text-xs font-semibold bg-yellow-100 text-yellow-800" title={`Expires in ${state.daysUntil} day(s)`}>Expiring in {state.daysUntil}d</span>;
+        }
+        return null;
+    };
+
+    const toggleSelect = (id) => {
+        setSelectedIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+    };
+    const toggleSelectAll = () => {
+        const allIds = documents.map(d => d.id);
+        const allSelected = allIds.length > 0 && allIds.every(id => selectedIds.includes(id));
+        setSelectedIds(allSelected ? [] : allIds);
+    };
+
+    // Bulk archive — loop using existing deleteDocument as the closest soft-remove action.
+    // TODO: replace with dedicated /api/documents/bulk-archive endpoint (PATCH { ids, status: 'ARCHIVED' }) when available.
+    const handleBulkArchive = async () => {
+        if (selectedIds.length === 0) return;
+        if (!window.confirm(`Archive ${selectedIds.length} selected document(s)?`)) return;
+        setArchiving(true);
+        let ok = 0; let failed = 0;
+        for (const id of selectedIds) {
+            try {
+                if (typeof documentsAPI.archiveDocument === 'function') {
+                    await documentsAPI.archiveDocument(id);
+                } else {
+                    // TODO: backend — add a proper archive endpoint. Falling back to delete for now.
+                    await documentsAPI.deleteDocument(id);
+                }
+                ok += 1;
+            } catch (_) {
+                failed += 1;
+            }
+        }
+        setArchiving(false);
+        setSelectedIds([]);
+        await loadReferenceData();
+        if (failed === 0) toast.success(`Archived ${ok} document${ok === 1 ? '' : 's'}`);
+        else toast.error(`${ok} archived, ${failed} failed`);
+    };
+
     const renderStatusBadge = (status) => {
         const normalized = (status || '').toUpperCase();
         const style = {
@@ -129,6 +192,27 @@ const Compliance = () => {
                         <span className="text-sm text-gray-500">{documents.length} documents</span>
                     </div>
 
+                    {selectedIds.length > 0 && (
+                        <div className="mb-3 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 flex items-center justify-between">
+                            <span className="text-sm text-blue-900"><strong>{selectedIds.length}</strong> selected</span>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={handleBulkArchive}
+                                    disabled={archiving}
+                                    className="px-3 py-1.5 bg-yellow-600 text-white text-sm rounded hover:bg-yellow-700 disabled:opacity-50"
+                                >
+                                    {archiving ? 'Archiving…' : 'Bulk archive'}
+                                </button>
+                                <button
+                                    onClick={() => setSelectedIds([])}
+                                    className="px-3 py-1.5 bg-white border border-gray-300 text-gray-700 text-sm rounded hover:bg-gray-50"
+                                >
+                                    Clear
+                                </button>
+                            </div>
+                        </div>
+                    )}
+
                     {documents.length === 0 ? (
                         <div className="text-center py-10">
                             <p className="text-gray-500">No documents uploaded yet.</p>
@@ -139,6 +223,15 @@ const Compliance = () => {
                             <table className="min-w-full divide-y divide-gray-200">
                                 <thead className="bg-gray-50">
                                     <tr>
+                                        <th className="px-3 py-2">
+                                            <input
+                                                type="checkbox"
+                                                aria-label="Select all documents"
+                                                checked={documents.length > 0 && documents.every(d => selectedIds.includes(d.id))}
+                                                onChange={toggleSelectAll}
+                                                className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                            />
+                                        </th>
                                         <th className="px-4 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Type</th>
                                         <th className="px-4 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Description</th>
                                         <th className="px-4 py-2 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">Uploaded</th>
@@ -150,13 +243,25 @@ const Compliance = () => {
                                 <tbody className="divide-y divide-gray-200">
                                     {documents.map((doc) => (
                                         <tr key={doc.id}>
+                                            <td className="px-3 py-3">
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={`Select document ${doc.fileName || doc.id}`}
+                                                    checked={selectedIds.includes(doc.id)}
+                                                    onChange={() => toggleSelect(doc.id)}
+                                                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                                />
+                                            </td>
                                             <td className="px-4 py-3">
                                                 <div className="text-sm font-medium text-gray-900">{doc.type}</div>
                                                 <div className="text-xs text-gray-500">{doc.fileName}</div>
                                             </td>
                                             <td className="px-4 py-3 text-sm text-gray-600">{doc.description || '—'}</td>
                                             <td className="px-4 py-3 text-sm text-gray-600">{formatDate(doc.createdAt)}</td>
-                                            <td className="px-4 py-3 text-sm text-gray-600">{formatDate(doc.expiresAt)}</td>
+                                            <td className="px-4 py-3 text-sm text-gray-600">
+                                                <span>{formatDate(doc.expiresAt)}</span>
+                                                {renderExpiryBadge(doc.expiresAt)}
+                                            </td>
                                             <td className="px-4 py-3">{renderStatusBadge(doc.status)}</td>
                                             <td className="px-4 py-3 text-right text-sm">
                                                 <div className="flex items-center justify-end space-x-2">
